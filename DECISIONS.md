@@ -4,9 +4,9 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 ## A standalone format, not a Blosc2 filter (December 19, 2026)
 
-**Chosen.** diffzig defines its own chunk format (`SPEC.md`), implemented by its own library, with HDF5, Zarr and WebAssembly bindings on top.
+**Chosen.** deltazig defines its own chunk format (`SPEC.md`), implemented by its own library, with HDF5, Zarr and WebAssembly bindings on top.
 
-**Measurements.** In the ephys-lossless-compression benchmark, the time difference and zigzag followed by a byte split and zstd gave the same ratio as the blosc2-deltazz filter, within 0.3%, so Blosc2 adds nothing to the ratio. In a pilot on 15 one-second chunks from five series of that benchmark (one Apple M1 Max, one thread), a standalone C++ prototype that compresses the low and high byte planes of each block of 2,000 samples with zstd gave the ratio of blosc2-deltazz within 0.01%, and decoded at 2,359 MB/s against 2,177 MB/s without the Haar mode and at 1,848 MB/s against 1,892 MB/s with it.
+**Measurements.** In the ephys-lossless-compression benchmark, the time difference and zigzag followed by a byte split and zstd gave the same ratio as the blosc2-deltazig filter, within 0.3%, so Blosc2 adds nothing to the ratio. In a pilot on 15 one-second chunks from five series of that benchmark (one Apple M1 Max, one thread), a standalone C++ prototype that compresses the low and high byte planes of each block of 2,000 samples with zstd gave the ratio of blosc2-deltazig within 0.01%, and decoded at 2,359 MB/s against 2,177 MB/s without the Haar mode and at 1,848 MB/s against 1,892 MB/s with it.
 
 **Rejected.** A registered Blosc2 filter: its chunks cannot be decoded without the B2ND metadata of the array, and readers would depend on the filter being part of c-blosc2. A transform codec followed by the standard Blosc codec, as a Zarr pipeline: in the same pilot it kept the ratio but decoded at 1,244 MB/s, because the transform and the compression are separate passes over the whole chunk.
 
@@ -29,3 +29,9 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 **Chosen.** diffzig, for the two steps that every mode shares (the time difference and the zigzag). On December 19, 2026, the name was not taken on PyPI, npm, crates.io or conda-forge.
 
 **Rejected.** deltazz, the name of the Blosc2 filter, so that the two formats are not confused.
+
+## The name deltazig (December 19, 2026)
+
+**Chosen.** deltazig, for the same two steps, and the Blosc2 filter deltazz was renamed blosc2-deltazig, so that its name shows that it applies the transform of this format inside Blosc2. On December 19, 2026, deltazig was not taken on PyPI, npm, crates.io or conda-forge.
+
+**Rejected.** diffzig (previous entry), because it is hard to say. Keeping deltazz for the filter beside deltazig, because the two names differ by two letters and would be confused.

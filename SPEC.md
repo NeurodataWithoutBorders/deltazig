@@ -1,4 +1,4 @@
-# diffzig: a chunk format for lossless compression of multichannel integer time series
+# deltazig: a chunk format for lossless compression of multichannel integer time series
 
 Format version 0.1, a draft. Files in a draft version must not be written to public archives, because a draft version may change without a way to read files written with it.
 
@@ -8,7 +8,7 @@ This document defines how one chunk of a multichannel integer time series, such 
 
 The encoding is lossless. Every valid input is decoded to exactly the values that were encoded.
 
-With one column group (G = C, section 4), the transform is the one of the [blosc2-deltazz](https://github.com/rly/blosc2-deltazz) filter (modes 0 to 3 in its `deltazz.c`), applied to blocks of the same shape. The byte layout is different: blosc2-deltazz writes Blosc2 frames, and this format writes its own. A chunk written by one cannot be read by the other.
+With one column group (G = C, section 4), the transform is the one of the [blosc2-deltazig](https://github.com/rly/blosc2-deltazig) filter (modes 0 to 3 in its `deltazig.c`), applied to blocks of the same shape. The byte layout is different: blosc2-deltazig writes Blosc2 frames, and this format writes its own. A chunk written by one cannot be read by the other.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as described in RFC 2119.
 
@@ -164,10 +164,10 @@ A decoder MAY decode only the tiles that overlap a requested region of the chunk
 
 These choices affect only the size and the speed, and every decoder must accept any other valid choice.
 
-- B is the largest divisor of n0 that is at most 2000, or, if that divisor is less than half of min(n0, 2000), ceil(n0 / ceil(n0 / 2000)). This is the rule of `blosc2_deltazz.time_blocks`, chosen in the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark.
+- B is the largest divisor of n0 that is at most 2000, or, if that divisor is less than half of min(n0, 2000), ceil(n0 / ceil(n0 / 2000)). This is the rule of `blosc2_deltazig.time_blocks`, chosen in the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark.
 - G = C, unless readers are expected to read a few channels at a time. Blocks of 64 channels compressed within 0.3% of blocks of all channels in that benchmark.
 - Planes are coded with zstd at level 1, and as zero when all their bytes are 0.
-- The mode of every 64th chunk is chosen by encoding the whole chunk in each candidate mode and keeping the smallest, and the same mode is used for all tiles of that chunk and of the chunks up to the next trial. This is the rule of `blosc2_deltazz.ModeSampler`. Choosing the mode for every chunk compressed at most 0.2% better in the benchmark. The candidate modes are 0 and 1, and 2 and 3 for Neuropixels 1.0 data.
+- The mode of every 64th chunk is chosen by encoding the whole chunk in each candidate mode and keeping the smallest, and the same mode is used for all tiles of that chunk and of the chunks up to the next trial. This is the rule of `blosc2_deltazig.ModeSampler`. Choosing the mode for every chunk compressed at most 0.2% better in the benchmark. The candidate modes are 0 and 1, and 2 and 3 for Neuropixels 1.0 data.
 
 ## 9. Use in containers
 

@@ -6,7 +6,7 @@ These rules apply to people and to coding agents. Code can be written and benchm
 
 - `SPEC.md` is authoritative. If code and the specification disagree, the code is wrong, or the specification is ambiguous and must be corrected first.
 - Any change to the format (the header, the tile directory, a mode, a plane coding, a rule for rejecting input) is made as a pull request to `SPEC.md`, approved by the maintainers, before or together with the code that implements it. A change to code alone must not change the bytes that are written or accepted.
-- The format stays at version 0.x until the maintainers agree to release 1.0. Until then, no diffzig data may be written to public archives.
+- The format stays at version 0.x until the maintainers agree to release 1.0. Until then, no deltazig data may be written to public archives.
 
 ## Test files decide what is correct
 
