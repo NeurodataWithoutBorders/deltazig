@@ -14,7 +14,7 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 **Chosen.** Each zigzagged value is split into bytes, and each byte plane is compressed separately with zstd.
 
-**Measurements** (ephys-lossless-compression, `explored/README.md`). On the pilot set, the time difference and zigzag followed by a byte shuffle and zstd level 1 gave 3.45. A bit shuffle gave 3.24 at zstd level 1 and 3.37 at level 6. Packing each channel's values into blocks of 32 at the bit width of the largest gave at most 2.92. Sprintz, which packs bits, gave ratios 6% to 8% lower than the time difference with byte planes on the raw Neuropixels AP band. In the pilot of the previous entry, a split into 2 raw low bits, a byte plane and a packed 6-bit plane took 5.1% more bytes than byte planes.
+**Measurements** (ephys-lossless-compression, `explored/README.md`). On the pilot set, the time difference and zigzag followed by a byte shuffle and zstd level 1 gave 3.45. A bit shuffle gave 3.24 at zstd level 1 and 3.37 at level 6. Packing each channel's values into blocks of 32 at the bit width of the largest gave at most 2.92. Sprintz, which packs bits, gave ratios 4% to 8% lower than the time difference with byte planes on the raw Neuropixels AP band. In the pilot of the previous entry, a split into 2 raw low bits, a byte plane and a packed 6-bit plane took 5.1% more bytes than byte planes.
 
 **Reason.** zstd's entropy coder learns the distribution of each byte's values, which for the low byte of a small difference is the bell-shaped distribution of the noise. Bit planes code each bit position separately and lose the dependence between the bits of one value.
 
