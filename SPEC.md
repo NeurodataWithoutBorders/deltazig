@@ -94,7 +94,11 @@ An encoded chunk is the header, then the tile directory, then the payload.
 
 The header is 24 + 8 × ndim bytes long, and the shape starts at a multiple of 8 bytes.
 
-A decoder MUST reject a chunk whose version_major it does not support. A decoder that supports a version_major MUST decode every version_minor of it that it knows, and MUST reject a version_minor higher than the highest it knows, because a minor version may add a mode or a plane coding. An encoder MUST write the lowest version_minor that defines every feature the chunk uses, so that a chunk that uses no feature of a later minor version can be read by older decoders.
+A decoder MUST reject a chunk whose version_major it does not support.
+
+While version_major is 0, each version_minor is a separate format, because a draft may change in any way. An encoder writes the version_minor that it implements, and a decoder MUST reject a version_minor that it does not implement.
+
+From version 1.0, a minor version may only add features, such as a mode or a plane coding. A decoder that supports a version_major MUST decode every version_minor of it that it knows, and MUST reject a version_minor higher than the highest it knows. An encoder MUST write the lowest version_minor that defines every feature the chunk uses, so that a chunk that uses no feature of a later minor version can be read by older decoders.
 
 ### 6.2 Tile directory
 
@@ -146,13 +150,13 @@ These choices affect only the size and the speed, and every decoder must accept 
 - B is the largest divisor of n0 that is at most 2000, or, if that divisor is less than half of min(n0, 2000), ceil(n0 / ceil(n0 / 2000)). This rule was chosen in the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark for the Blosc2 prototype, where a block length that does not divide the chunk length slowed both encoding and decoding. Tiles are not padded, so the rule may matter less here, which has not been measured.
 - G = C, unless readers are expected to read a few channels at a time. Blocks of 64 channels compressed within 0.5% of blocks of all channels in that benchmark.
 - Planes are coded with zstd at level 1, as zero when all their bytes are 0, and as stored when zstd does not make them shorter. An encoded chunk is then never longer than its header and directory plus the size of the chunk, which bounds the buffer that an encoder needs.
-- The encoder is configured in one of two ways. Either one mode is used for every tile, chosen when the dataset is created (for example, by encoding a sample of the data in each mode), or the first tile of each chunk is encoded in modes 0 and 1, and the mode that gives the shorter tile is used for every tile of that chunk. In both ways, the bytes of an encoded chunk depend only on the chunk and the configuration, so that chunks can be encoded in any order and in parallel. In the benchmark, a mode chosen once for each recording gave the same ratio as repeated trials on 48 of 51 recordings (DECISIONS.md).
+- The encoder is configured in one of two ways. Either one mode is used for every tile, chosen when the dataset is created (for example, by encoding a sample of the data in each mode), or the first tile of each chunk is encoded in modes 0 and 1, and the mode that gives the shorter tile (mode 0 if both are the same length) is used for every tile of that chunk. In both ways, the bytes of an encoded chunk depend only on the chunk, the configuration and the version of the zstd library, so that chunks can be encoded in any order and in parallel. In the benchmark, a mode chosen once for each recording gave the same ratio as repeated trials on 48 of 51 recordings (DECISIONS.md).
 
 ## 9. Use in containers
 
 A binding MUST reject a decoded header whose element type or shape differs from the type and the chunk shape that the container declares, before it writes any value, because the container's buffer is sized from the container's metadata.
 
-- **HDF5.** A filter with its own ID, registered with The HDF Group. A decoder needs no client data (cd_values), because the encoded chunk holds its parameters. The encoder's choices (B, G, the candidate modes and the zstd level) are stored as cd_values when the dataset is created. The filter callback receives neither the element type nor the chunk shape, so the filter's set_local callback appends them to cd_values, together with the byte order of the dataset's type in the file, and its can_apply callback refuses types other than the integers of section 3. The layout of cd_values is an open question (section 11).
+- **HDF5.** A filter with its own ID, registered with The HDF Group. The encoder's choices (B, G, the mode or the trial of section 8, and the zstd level) are stored as cd_values when the dataset is created. The filter callback receives neither the element type nor the chunk shape, so the filter's set_local callback appends them to cd_values, together with the byte order of the dataset's type in the file, and its can_apply callback refuses types other than the integers of section 3. When a chunk is decoded, the parameters of the chunk are read from its header, and only the element type, the chunk shape and the byte order are read from cd_values. The layout of cd_values is an open question (section 11).
 - **Zarr v3.** An array-to-bytes codec, with a name registered in the Zarr codec registry and a JSON schema of its configuration. Its configuration holds the encoder's choices, and a decoder reads the parameters from the encoded chunk. The arrays that a Zarr codec passes are in the byte order of the machine.
 - **WebAssembly.** The same C library compiled with Emscripten, with libzstd, for HDF5 readers such as h5wasm and Zarr readers such as zarrita.js.
 
@@ -162,11 +166,11 @@ A set of test files accompanies this document. Each is an encoded chunk with the
 
 - every element type, each mode, and the extreme values of each type;
 - one column, a row of 1 to 33 columns, 383, 384 and 385 columns, and a 1-dimensional and a 3-dimensional chunk;
-- a last row block shorter than B and a last column group shorter than G;
+- a last row block shorter than B and a last column group shorter than G, and B greater than n0 and G greater than C;
 - each condition of the zstd plane coding (section 6.3): two frames, a skippable frame, trailing bytes, no declared content size, a dictionary, and a window above 2^27 bytes;
-- every plane coding, and a chunk with tiles in different modes;
+- every plane coding, zstd frames with and without a content checksum, a stored plane that zstd could have made shorter, and a chunk with tiles in different modes;
 - a chunk with no tiles;
-- each condition of section 7, as a chunk that must be rejected.
+- each condition of section 7, as a chunk that must be rejected, labeled with the condition that it violates.
 
 A decoder conforms if it decodes every valid test file to its array and rejects every invalid one. An encoder conforms if every chunk it writes is decoded to its input by the reference decoder.
 
@@ -178,5 +182,6 @@ The reference decoder is written in Python with NumPy and the zstandard package,
 2. **Float data.** The format covers integers only. LFP or processed series stored as float32 would need a mapping to integers, or a separate codec.
 3. **Limits.** Section 4 limits a tile to fewer than 2^32 elements. Whether to fix a maximum size of a chunk or a row in the format itself, so that every decoder can accept every valid chunk.
 4. **Planes for 1-byte types.** For w = 8 there is one plane, so the byte split gives nothing and the format is the transform followed by zstd.
-5. **HDF5 cd_values.** The layout of the encoder's choices, the element type, the chunk shape and the byte order in cd_values (section 9). They are stored in every file, so their layout is part of the format.
+5. **Stored configuration.** The layout of the HDF5 cd_values (the encoder's choices, the element type, the chunk shape and the byte order, section 9) and of the Zarr codec's configuration in zarr.json. Both are stored in every file, so their layout is part of the format.
 6. **Other tile codings.** A tile is coded only as byte planes. A coder that models the values directly, such as the adaptive range coder of muxpred, which compressed the Neuropixels AP band 9% better than this format in the benchmark, would need a directory entry of another form.
+7. **Values on a grid.** Recordings that were rescaled by a factor that is not an integer before they were stored hold values on a grid whose step is not an integer. On the benchmark's 20 rescaled Neuropixels AP-band recordings, 14 of which have values on a grid, pcodec at level 12 reached a ratio of 2.68 against 2.38 for the blosc2-deltazig prototype, because pcodec exploits the grid. Such data is already in public archives. Whether the format should model a grid (for example, by a step and an offset for each column) is open.

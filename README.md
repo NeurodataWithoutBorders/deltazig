@@ -11,8 +11,9 @@ deltazig is a lossless compression format for multichannel integer time series, 
 
 ## Planned implementations
 
-- A C library with a C API, which the other implementations call.
+- A C library in C11 with a C API, which the HDF5 filter, the Zarr codec and the WebAssembly build call.
 - A reference decoder in Python and NumPy, which follows the specification step by step.
+- A decoder in Rust, written from the specification without reading the C library, as a second implementation that can disagree with the first and as a memory-safe decoder for untrusted input.
 - An HDF5 filter, for HDF5 and NWB files read with h5py, PyNWB, MATLAB and other readers that load HDF5 filter plugins.
 - A Zarr v3 codec, for zarr-python.
 - A WebAssembly build, for HDF5 and Zarr readers in the browser, such as h5wasm and zarrita.js.
