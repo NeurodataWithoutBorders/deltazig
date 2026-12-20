@@ -9,6 +9,20 @@ deltazig is a lossless compression format for multichannel integer time series, 
 - [AGENTS.md](AGENTS.md) holds the rules for contributors, people and coding agents alike, and names the maintainers.
 - [The code of conduct](.github/CODE_OF_CONDUCT.md) applies to everyone who takes part.
 
+## Why the format works
+
+An extracellular electrophysiology recording holds one voltage trace for each recording site (a channel), sampled tens of thousands of times per second and stored as the integers that the analog-to-digital converter produced. A Neuropixels probe records 384 channels at 30 kHz, about 83 GB per hour.
+
+**Consecutive samples of a channel are close.** The difference between consecutive samples removes each channel's level and leaves small numbers. Zigzag encoding maps small differences of either sign to small unsigned numbers (0, −1, 1, −2, 2 become 0, 1, 2, 3, 4). The high byte of a 16-bit value is then almost always 0, so zstd compresses the plane of high bytes to almost nothing and codes the plane of low bytes close to its entropy. On six recordings of the benchmark, the prototype came within 2% of the order-0 entropy of the values. After the time difference, little is left to predict: a fitted linear predictor of order 16 left only about 1% less entropy.
+
+**Neighboring channels share part of their signal.** Sites that are close together pick up the same slow field potentials and can pick up the same noise. The Haar mode transforms the values of all channels at one sample so that a shared signal ends up in a few values. It raised the ratio of three of four Neuropixels LF-band recordings by 17% to 38%. It lowered the ratio of most AP-band recordings, so the mode is chosen for each dataset or chunk by a trial.
+
+**The format is built for speed.** Analyses such as spike sorting read the raw data, often several times. NWB stores a recording as an array of shape (time, channels), and HDF5 and Zarr store arrays in row-major order, so the values of all channels at one sample lie together, as they do in the raw files of SpikeGLX and Open Ephys. The transforms work on these rows directly, with integer additions and subtractions that compilers vectorize. zstd at level 1 decodes at several GB/s. Tiles of a few thousand rows fit in a processor's cache, and tiles of a few channels let a reader decode only the channels that it needs.
+
+**Other data.** The same properties hold for many multichannel integer time series that are sampled fast compared with how quickly their signal changes, so the format may also suit EEG, ECoG and other intracranial recordings, multichannel audio, seismic arrays, and vibration or motion sensors. Chunks with more than two dimensions are allowed, so integer imaging movies of shape (frames, height, width) can also be encoded, with the time difference taken between frames. None of these has been tested.
+
+The format works less well on values that lie on a grid, such as recordings rescaled by a factor that is not an integer before they were stored, and it does not cover floating-point data (`SPEC.md`, section 11). The measurements are from the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark.
+
 ## Planned implementations
 
 - A C library in C11 with a C API, which the HDF5 filter, the Zarr codec and the WebAssembly build call.
