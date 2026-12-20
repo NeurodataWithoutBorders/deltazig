@@ -220,12 +220,18 @@ def test_encoder_round_trip(context, dtype):
     """Chunks written by the C encoder are decoded to their input by the reference decoder."""
     rng = np.random.default_rng(sum(map(ord, dtype)))
     cases = [((300, 5), 128), ((1000,), 0), ((77, 384), 0), ((40, 3, 7), 9), ((5, 1), 1), ((3000, 16), 0)]
+    frames = 0
     for shape, block_rows in cases:
         for array in (generate_conformance.recording(rng, shape, dtype), generate_conformance.extremes(rng, shape, dtype)):
             for mode in (-1, 0, 1):
                 for checksum in (0, 1):
                     chunk = c_encode(context, array, block_rows, mode, checksum=checksum)
                     assert np.array_equal(ref.decode(chunk), array), (shape, mode)
+                    for frame in zstd_frames(chunk):
+                        # Bit 2 of the Frame_Header_Descriptor is the Content_Checksum_flag.
+                        assert (frame[4] >> 2) & 1 == checksum
+                        frames += 1
+    assert frames > 0
 
 
 def test_encoder_follows_section_8(context):
@@ -244,6 +250,33 @@ def test_encoder_follows_section_8(context):
             r_entries = ref.parse_directory(r_chunk, r_header)
             assert [e.mode for e in c_entries] == [e.mode for e in r_entries]
             assert [e.codings for e in c_entries] == [e.codings for e in r_entries]
+
+
+def test_encoder_uses_the_zstd_level(context):
+    """Level -5, one of libzstd's fast levels, writes a longer chunk of a recording than level 1."""
+    array = generate_conformance.recording(np.random.default_rng(19), (3000, 16), "int16")
+    assert len(c_encode(context, array, level=-5)) > len(c_encode(context, array, level=1))
+
+
+def test_plane_is_stored_when_zstd_does_not_make_it_shorter(context):
+    """
+    A plane whose zstd frame is as long as the plane is stored (section 8). Planes of 40 to
+    380 bytes, of random bytes after a run of k repeated bytes, include planes for which
+    libzstd at level 1 writes a frame of exactly the plane's length.
+    """
+    for n in range(40, 400, 20):
+        wide = np.random.default_rng(n).integers(0, 256, n, dtype=np.uint8)
+        for k in range(10, 30):
+            plane = wide.copy()
+            plane[:k] = 7
+            # One column of uint8 in mode 0, whose plane is the zigzag of the differences.
+            differences = (plane >> 1) ^ (0 - (plane & 1)).astype(np.uint8)
+            array = np.cumsum(differences, dtype=np.uint8).reshape(n, 1)
+            chunk = c_encode(context, array, mode=0)
+            [entry] = ref.parse_directory(chunk, ref.parse_header(chunk))
+            assert ref.byte_planes(ref.transform_tile(array, 0))[0] == plane.tobytes()
+            if entry.codings[0] == ref.CODING_ZSTD:
+                assert entry.lengths[0] < n, (n, k)
 
 
 def test_encode_rejects_a_decoded_size_above_2_64(context):
