@@ -87,5 +87,10 @@ int main(int argc, char **argv) {
         free(data);
     }
     printf("%ld mutated inputs from %d files\n", iterations, count);
+    for (int i = 0; i < count; i++) {
+        free(seeds[i]);
+    }
+    free(seeds);
+    free(sizes);
     return 0;
 }
