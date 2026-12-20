@@ -356,10 +356,11 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
     if (whole_chunk) {
         row_count = info->shape[0];
     }
-    if (first_row > info->shape[0] || row_count > info->shape[0] - first_row) {
+    unsigned planes = dtype_bytes(info->dtype);
+    if (first_row > info->shape[0] || row_count > info->shape[0] - first_row ||
+        (uintptr_t)values % planes != 0) {
         return DZ_ERROR_ARGUMENT;
     }
-    unsigned planes = dtype_bytes(info->dtype);
     uint64_t row_bytes = info->columns * planes; /* at most the decoded size */
     uint64_t output_size;
     if (mul_u64(row_count, row_bytes, &output_size) || output_size > values_capacity) {
@@ -594,6 +595,9 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     int status = check_shape(dtype, ndim, shape, &columns);
     if (status != DZ_OK) {
         return status;
+    }
+    if ((uintptr_t)values % dtype_bytes(dtype) != 0) {
+        return DZ_ERROR_ARGUMENT;
     }
     uint32_t block_rows = options->block_rows ? options->block_rows : dz_recommended_block_rows(dtype, ndim, shape);
     uint64_t max_rows = min_u64(shape[0], block_rows);

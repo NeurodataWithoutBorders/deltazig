@@ -151,6 +151,23 @@ def test_output_too_small(context):
     assert LIBRARY.dz_decode(context, chunk, len(chunk), out.ctypes.data, out.nbytes, None) == -100
 
 
+@pytest.mark.parametrize("dtype", ["<i2", "<u4", "<i8"])
+def test_misaligned_values(context, dtype):
+    """A buffer of values that starts half an element past an aligned address is rejected, and nothing is written to it."""
+    array = np.arange(60, dtype=dtype).reshape(20, 3)
+    chunk = c_encode(context, array)
+    raw = np.zeros(array.nbytes + 16, dtype=np.uint8)
+    address = raw.ctypes.data + (-raw.ctypes.data % 8) + array.itemsize // 2
+    assert LIBRARY.dz_decode(context, chunk, len(chunk), address, array.nbytes, None) == -102
+    assert LIBRARY.dz_decode_rows(context, chunk, len(chunk), 0, 1, address, array.nbytes, None) == -102
+    assert not raw.any()
+    shape = (ctypes.c_uint64 * 2)(*array.shape)
+    out = ctypes.create_string_buffer(len(chunk) + 1000)
+    size = ctypes.c_size_t()
+    code = ref.code_from_dtype(array.dtype)
+    assert LIBRARY.dz_encode(context, address, code, 2, shape, None, out, len(out), ctypes.byref(size)) == -102
+
+
 @pytest.mark.parametrize("dtype", generate_conformance.DTYPES)
 def test_encoder_round_trip(context, dtype):
     """Chunks written by the C encoder are decoded to their input by the reference decoder."""
