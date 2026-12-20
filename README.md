@@ -40,6 +40,7 @@ The transform has been prototyped as a Blosc2 filter, [blosc2-deltazig](https://
 
 - The integer Haar transform of mode 1 is the S-transform, used in lossless image coding.
 - Zigzag encoding maps small signed values to small unsigned values, as in Protocol Buffers.
+- VBZ, Oxford Nanopore's registered HDF5 filter for nanopore signal data, also takes differences between consecutive values and zigzag-encodes them, then packs them with StreamVByte and compresses them with zstd (see DECISIONS.md).
 - Sprintz (Blalock et al., 2018) also predicts each value from the previous sample of its channel, and packs the differences into bits rather than compressing byte planes (see DECISIONS.md).
 - Blosc2's bytedelta filter takes differences between consecutive bytes of each shuffled byte stream, rather than between consecutive values of a channel.
 - Audio codecs such as FLAC and WavPack remove the signal that the two channels of a stereo recording share. The Haar mode does the same across many channels.

@@ -14,7 +14,7 @@ These rules apply to people and to coding agents. Code can be written and benchm
 - Any change to the format (the header, the tile directory, a mode, a plane coding, a rule for rejecting input) is made as a pull request to `SPEC.md`, approved by a maintainer other than its author, before or together with the code that implements it. A change to code alone must not change the bytes that are written or accepted.
 - The format stays at version 0.x, and no deltazig data may be written to public archives, until the maintainers agree to release 1.0. Version 1.0 is released only when all of the following hold:
   - two decoders written from `SPEC.md` by different people, neither of whom has read the other's code (for example, the C library and the Rust decoder), decode every valid test file and reject every invalid one. Code that a coding agent writes counts as written by the person who directs the agent;
-  - the C library, the Rust decoder and the reference decoder, given the same fuzzed inputs, agree on which to accept and which to reject, and decode every accepted input to the same values;
+  - the C library, the Rust decoder and the reference decoder, given the same fuzzed inputs and no limits set by the caller, agree on which to accept and which to reject, and decode every accepted input to the same values;
   - the decoder of the C library has been fuzzed under AddressSanitizer, and every failure found has been fixed;
   - the HDF5 filter ID is registered with The HDF Group, and the codec name is registered in the Zarr codec registry;
   - the measurements in `DECISIONS.md` have been rerun by someone other than their author, on an x86-64 processor as well as on Apple silicon;
