@@ -52,8 +52,8 @@ For a tile with values x[r][i], the encoder computes:
 2. **Transform across columns**, on each row d[r] separately, which gives y[r]:
    - Mode 0: y[r][i] = d[r][i].
    - Mode 1: the integer Haar transform of section 5.1.
-   - Mode 2: the mean reference of section 5.2, with one group that holds all columns.
-   - Mode 3: the mean reference of section 5.2, with the groups of section 5.3.
+   - Mode 2: the mean prediction of section 5.2, with all columns in one group.
+   - Mode 3: the mean prediction of section 5.2, with the interleaved groups of section 5.3.
 3. **Zigzag.** z[r][i] = (y << 1) XOR (y >> (w − 1)), with y read as signed. Small negative and positive values both become small unsigned values.
 
 The decoder applies the inverse of each step in reverse order.
@@ -75,9 +75,9 @@ For a row of 384 values, the levels act on the first 384, 192, 96, 48, 24, 12, 6
 
 The inverse of a level computes e = l − (h >> 1) and o = h + e, and the levels are inverted from the last to the first.
 
-### 5.2 Mean reference (modes 2 and 3)
+### 5.2 Mean prediction (modes 2 and 3)
 
-The columns of the tile are divided into groups (one group in mode 2, section 5.3 for mode 3). Within each group, the columns are numbered k = 0, 1, 2, ... in increasing order of i.
+Each column is predicted by the mean of columns that come before it in its group, which removes a signal that the columns of a group share. The columns of the tile are divided into groups (one group in mode 2, section 5.3 for mode 3). Within each group, the columns are numbered k = 0, 1, 2, ... in increasing order of i.
 
 For the column numbered k in its group:
 
@@ -86,11 +86,13 @@ For the column numbered k in its group:
 
 The predictor p depends only on values of columns that come earlier in the same group, so the decoder can compute it from columns that it has already decoded. The mean is computed only over a power of two of columns, so a shift replaces the division. For w ≤ 32 and fewer than 2^32 columns, S is the exact sum and p is the floor of the mean of those columns.
 
-### 5.3 Groups of mode 3
+### 5.3 Interleaved groups (mode 3)
 
-The header holds two parameters, slot_count (K ≥ 1) and slot_width (W ≥ 1). Column i of the tile belongs to group floor((i mod (K × W)) / W).
+The header holds two parameters, group_count (K ≥ 1) and run_length (W ≥ 1). The columns are dealt to the K groups in runs of W: the first W columns go to group 0, the next W to group 1, and so on, and after K runs the cycle starts again at group 0. Column i of the tile therefore belongs to group floor((i mod (K × W)) / W).
 
-For a Neuropixels 1.0 probe whose 384 channels are stored in channel order, K = 12 and W = 2 put the 32 channels that are converted at the same moment in one group. The groups follow the index i within the tile, so they match the probe's converters only if every column group starts at a multiple of K × W columns. An encoder that uses mode 3 SHOULD therefore choose G as a multiple of K × W.
+Interleaved groups suit data in which columns that share a signal are spaced at a regular interval. For example, a Neuropixels 1.0 probe converts its 384 channels in 12 time slots, and with K = 12 and W = 2, the 32 channels that are converted in the same slot, stored in channel order, fall in one group.
+
+The groups follow the index i within the tile, so they fall on the same columns of the row in every tile only if every column group starts at a multiple of K × W columns. An encoder that uses mode 3 SHOULD therefore choose G as a multiple of K × W.
 
 ## 6. Byte layout
 
@@ -111,8 +113,8 @@ An encoded chunk is the header, then the tile directory, then the payload.
 | 12 | 8 × ndim | shape | n0, ..., nk as unsigned 64-bit integers |
 | 12 + 8 × ndim | 4 | block_rows | B |
 | 16 + 8 × ndim | 4 | group_columns | G |
-| 20 + 8 × ndim | 2 | slot_count | K (0 if no tile uses mode 3) |
-| 22 + 8 × ndim | 2 | slot_width | W (0 if no tile uses mode 3) |
+| 20 + 8 × ndim | 2 | group_count | K (0 if no tile uses mode 3) |
+| 22 + 8 × ndim | 2 | run_length | W (0 if no tile uses mode 3) |
 
 The header is 24 + 8 × ndim bytes long.
 
@@ -167,7 +169,7 @@ These choices affect only the size and the speed, and every decoder must accept 
 - B is the largest divisor of n0 that is at most 2000, or, if that divisor is less than half of min(n0, 2000), ceil(n0 / ceil(n0 / 2000)). This is the rule of `blosc2_deltazig.time_blocks`, chosen in the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark.
 - G = C, unless readers are expected to read a few channels at a time. Blocks of 64 channels compressed within 0.3% of blocks of all channels in that benchmark.
 - Planes are coded with zstd at level 1, and as zero when all their bytes are 0.
-- The mode of every 64th chunk is chosen by encoding the whole chunk in each candidate mode and keeping the smallest, and the same mode is used for all tiles of that chunk and of the chunks up to the next trial. This is the rule of `blosc2_deltazig.ModeSampler`. Choosing the mode for every chunk compressed at most 0.2% better in the benchmark. The candidate modes are 0 and 1, and 2 and 3 for Neuropixels 1.0 data.
+- The mode of every 64th chunk is chosen by encoding the whole chunk in each candidate mode and keeping the smallest, and the same mode is used for all tiles of that chunk and of the chunks up to the next trial. This is the rule of `blosc2_deltazig.ModeSampler`. Choosing the mode for every chunk compressed at most 0.2% better in the benchmark. The candidate modes are 0 and 1, and also 2 and 3 when K and W are known for the data, as for Neuropixels 1.0 recordings.
 
 ## 9. Use in containers
 
@@ -189,13 +191,13 @@ A set of test files accompanies this document. Each is an encoded chunk with the
 
 A decoder conforms if it decodes every valid test file to its array and rejects every invalid one. An encoder conforms if every chunk it writes is decoded to its input by the reference decoder.
 
-The reference decoder is written in Python with NumPy and the zstandard package, and follows this document step by step. It is slow, and it is the decoder of record: if it and a fast decoder disagree on a valid chunk, the fast decoder is wrong, or this document is ambiguous and must be corrected.
+The reference decoder is written in Python with NumPy and the zstandard package, and follows this document step by step. It is slow, and it can be checked against this document by reading it. If any two decoders disagree on a valid chunk, this document decides which one is wrong. If it does not decide, it is ambiguous and must be corrected.
 
 ## 11. Open questions
 
 1. **Checksums.** A zstd frame can carry a checksum of its content, but stored and zero planes and the header are not covered. A checksum of the whole decoded chunk (for example CRC32C) would cover everything at a small cost in speed.
-2. **Groups of mode 3.** Groups follow the index within the tile (section 5.3). Following the index within the whole row would keep the probe's groups for any G, at the cost of a tile depending on its position.
-3. **Mode 3 for other probes.** K and W describe Neuropixels 1.0. Neuropixels 2.0 probes convert their channels in a different order, which has not been measured.
+2. **Interleaved groups across tiles.** Groups follow the index within the tile (section 5.3). Following the index within the whole row would keep the same groups for any G, at the cost of a tile depending on its position.
+3. **Interleaved groups for other data.** K and W have been chosen and measured only for Neuropixels 1.0. Neuropixels 2.0 probes convert their channels in a different order, which has not been measured.
 4. **Float data.** The format covers integers only. LFP or processed series stored as float32 would need a mapping to integers, or a separate codec.
 5. **Limits.** Whether to fix a maximum size of a chunk, a tile or a row in the format itself, so that every decoder can accept every valid chunk.
 6. **Planes for 1-byte types.** For w = 8 there is one plane, so the byte split gives nothing and the format is the transform followed by zstd.
