@@ -44,110 +44,184 @@ static inline DZ_UT DZ_FN(unzigzag)(DZ_UT z) {
     return (DZ_UT)((DZ_UT)(z >> 1) ^ (DZ_UT)(0u - (DZ_UT)(z & 1u)));
 }
 
-/* Section 5.1, on one row a of n values, with tmp of n values as workspace. */
-static void DZ_FN(haar_forward)(DZ_UT *a, size_t n, DZ_UT *tmp) {
-    while (n >= 2) {
-        size_t m = n / 2;
-        size_t next = n - m; /* m + (n mod 2), the size of the next level */
-        for (size_t j = 0; j < m; j++) {
-            DZ_UT e = a[2 * j];
-            DZ_UT o = a[2 * j + 1];
-            DZ_UT h = (DZ_UT)(o - e);
-            tmp[j] = (DZ_UT)(e + DZ_FN(shift_right_signed)(h));
-            tmp[next + j] = h; /* position n - m + j */
-        }
-        if (n % 2) {
-            tmp[m] = a[n - 1];
-        }
-        memcpy(a, tmp, n * sizeof(DZ_UT));
-        n = next;
+/* One level of section 5.1, of n positions: the low values and the unpaired value go to low, the high values to high. */
+static void DZ_FN(haar_forward_level)(const DZ_UT *restrict a, DZ_UT *restrict low, DZ_UT *restrict high,
+                                      size_t n) {
+    size_t m = n / 2;
+    for (size_t j = 0; j < m; j++) {
+        DZ_UT e = a[2 * j];
+        DZ_UT h = (DZ_UT)(a[2 * j + 1] - e);
+        high[j] = h;
+        low[j] = (DZ_UT)(e + DZ_FN(shift_right_signed)(h));
+    }
+    if (n % 2) {
+        low[m] = a[n - 1];
     }
 }
 
-/* The inverse of section 5.1. The levels are inverted from the last to the first. */
-static void DZ_FN(haar_inverse)(DZ_UT *a, size_t n, DZ_UT *tmp) {
-    size_t sizes[64];
-    int levels = 0;
-    while (n >= 2) {
-        sizes[levels++] = n;
-        n = n - n / 2;
+/*
+ * Section 5.1 on one row d of n >= 2 values, written to y. The high values of
+ * each level go to their positions in y, and the low values to lo and next in
+ * turn, each of n / 2 + 1 values.
+ */
+static void DZ_FN(haar_forward)(const DZ_UT *restrict d, size_t n, DZ_UT *restrict y, DZ_UT *restrict lo,
+                                DZ_UT *restrict next) {
+    size_t m = n / 2;
+    DZ_FN(haar_forward_level)(d, lo, y + (n - m), n);
+    for (n = n - m; n >= 2; n = n - m) {
+        m = n / 2;
+        DZ_FN(haar_forward_level)(lo, next, y + (n - m), n);
+        DZ_UT *swap = lo;
+        lo = next;
+        next = swap;
     }
-    while (levels-- > 0) {
-        size_t size = sizes[levels];
-        size_t m = size / 2;
-        size_t next = size - m;
-        for (size_t j = 0; j < m; j++) {
-            DZ_UT l = a[j];
-            DZ_UT h = a[next + j];
-            DZ_UT e = (DZ_UT)(l - DZ_FN(shift_right_signed)(h));
-            tmp[2 * j] = e;
-            tmp[2 * j + 1] = (DZ_UT)(h + e);
+    y[0] = lo[0];
+}
+
+/* Writes the zigzagged values of y to the byte planes, from position base. */
+static void DZ_FN(scatter)(const DZ_UT *restrict y, size_t columns, size_t base, uint8_t *const *planes) {
+    for (int k = 0; k < DZ_BYTES; k++) {
+        uint8_t *restrict plane = planes[k] + base;
+        for (size_t i = 0; i < columns; i++) {
+            plane[i] = (uint8_t)(DZ_FN(zigzag)(y[i]) >> (8 * k));
         }
-        if (size % 2) {
-            tmp[size - 1] = a[m];
-        }
-        memcpy(a, tmp, size * sizeof(DZ_UT));
     }
 }
 
 /*
  * Section 5 and section 6.3: transforms a tile x of rows x columns values,
  * whose rows are columns values apart, and writes its byte planes, each of
- * rows x columns bytes. row and tmp each hold columns values.
+ * rows x columns bytes. work holds 3 * columns + 4 values.
  */
 static void DZ_FN(encode_tile)(const DZ_UT *x, size_t rows, size_t columns, int mode,
-                               uint8_t *const *planes, DZ_UT *row, DZ_UT *tmp) {
+                               uint8_t *const *planes, DZ_UT *work) {
+    DZ_UT *d = work;
+    DZ_UT *y = work + columns;
+    DZ_UT *lo = y + columns;
+    DZ_UT *next = lo + columns / 2 + 2;
+    int haar = mode == 1 && columns >= 2;
     for (size_t r = 0; r < rows; r++) {
         const DZ_UT *current = x + r * columns;
         if (r == 0) {
-            memcpy(row, current, columns * sizeof(DZ_UT));
+            memcpy(d, current, columns * sizeof(DZ_UT));
         } else {
             const DZ_UT *previous = current - columns;
             for (size_t i = 0; i < columns; i++) {
-                row[i] = (DZ_UT)(current[i] - previous[i]);
+                d[i] = (DZ_UT)(current[i] - previous[i]);
             }
         }
-        if (mode == 1) {
-            DZ_FN(haar_forward)(row, columns, tmp);
+        if (haar) {
+            DZ_FN(haar_forward)(d, columns, y, lo, next);
+            DZ_FN(scatter)(y, columns, r * columns, planes);
+        } else {
+            DZ_FN(scatter)(d, columns, r * columns, planes);
         }
-        size_t base = r * columns;
-        for (size_t i = 0; i < columns; i++) {
-            DZ_UT z = DZ_FN(zigzag)(row[i]);
-            for (int k = 0; k < DZ_BYTES; k++) {
-                planes[k][base + i] = (uint8_t)(z >> (8 * k));
-            }
+    }
+}
+
+/* Gathers value index of a tile from its byte planes, and reverses the zigzag. */
+static inline DZ_UT DZ_FN(gather)(const uint8_t *const *planes, size_t index) {
+    DZ_UT z = 0;
+    for (int k = 0; k < DZ_BYTES; k++) {
+        z = (DZ_UT)(z | (DZ_UT)((DZ_UT)planes[k][index] << (8 * k)));
+    }
+    return DZ_FN(unzigzag)(z);
+}
+
+/* The inverse of one level of section 5.1, of n positions, from its low and high values. */
+static void DZ_FN(haar_inverse_level)(const DZ_UT *restrict low, const DZ_UT *restrict high,
+                                      DZ_UT *restrict out, size_t n) {
+    size_t m = n / 2;
+    for (size_t j = 0; j < m; j++) {
+        DZ_UT h = high[j];
+        DZ_UT e = (DZ_UT)(low[j] - DZ_FN(shift_right_signed)(h));
+        out[2 * j] = e;
+        out[2 * j + 1] = (DZ_UT)(h + e);
+    }
+    if (n % 2) {
+        out[n - 1] = low[m];
+    }
+}
+
+/*
+ * The inverse of section 5.1 on one row y of columns values, followed by the
+ * inverse of the time difference: target = previous + the inverse of y, or the
+ * inverse of y alone if previous is NULL. sizes holds the number of positions
+ * of each of the levels levels (levels >= 1). lo and next each hold
+ * columns / 2 + 1 values.
+ */
+static void DZ_FN(haar_inverse_add)(const DZ_UT *restrict y, const size_t *sizes, int levels,
+                                    const DZ_UT *restrict previous, DZ_UT *restrict target,
+                                    DZ_UT *restrict lo, DZ_UT *restrict next) {
+    lo[0] = y[0];
+    for (int k = levels - 1; k >= 1; k--) {
+        size_t n = sizes[k];
+        DZ_FN(haar_inverse_level)(lo, y + (n - n / 2), next, n);
+        DZ_UT *swap = lo;
+        lo = next;
+        next = swap;
+    }
+    size_t n = sizes[0];
+    size_t m = n / 2;
+    const DZ_UT *high = y + (n - m);
+    if (previous == NULL) {
+        for (size_t j = 0; j < m; j++) {
+            DZ_UT h = high[j];
+            DZ_UT e = (DZ_UT)(lo[j] - DZ_FN(shift_right_signed)(h));
+            target[2 * j] = e;
+            target[2 * j + 1] = (DZ_UT)(h + e);
+        }
+        if (n % 2) {
+            target[n - 1] = lo[m];
+        }
+    } else {
+        for (size_t j = 0; j < m; j++) {
+            DZ_UT h = high[j];
+            DZ_UT e = (DZ_UT)(lo[j] - DZ_FN(shift_right_signed)(h));
+            target[2 * j] = (DZ_UT)(e + previous[2 * j]);
+            target[2 * j + 1] = (DZ_UT)(h + e + previous[2 * j + 1]);
+        }
+        if (n % 2) {
+            target[n - 1] = (DZ_UT)(lo[m] + previous[n - 1]);
         }
     }
 }
 
 /*
  * The inverse of encode_tile, for rows first to last - 1 of the tile, which
- * are written to out. Rows before first are decoded into acc, because each row
- * is the sum of the rows before it. row, tmp and acc each hold columns values.
+ * are written to out. Rows before first are decoded into the two rows of acc,
+ * in turn, because each row is the sum of the rows before it. work holds
+ * 2 * columns + 4 values, and acc 2 * columns values.
  */
 static void DZ_FN(decode_tile)(const uint8_t *const *planes, size_t columns, int mode,
-                               size_t first, size_t last, DZ_UT *out,
-                               DZ_UT *row, DZ_UT *tmp, DZ_UT *acc) {
+                               size_t first, size_t last, DZ_UT *out, DZ_UT *work, DZ_UT *acc) {
+    size_t sizes[64];
+    int levels = 0;
+    for (size_t n = columns; mode == 1 && n >= 2; n = n - n / 2) {
+        sizes[levels++] = n;
+    }
+    DZ_UT *y = work;
+    DZ_UT *lo = work + columns;
+    DZ_UT *next = lo + columns / 2 + 2;
     const DZ_UT *previous = NULL;
     for (size_t r = 0; r < last; r++) {
-        size_t base = r * columns;
-        for (size_t i = 0; i < columns; i++) {
-            DZ_UT z = 0;
-            for (int k = 0; k < DZ_BYTES; k++) {
-                z = (DZ_UT)(z | (DZ_UT)((DZ_UT)planes[k][base + i] << (8 * k)));
+        const size_t base = r * columns;
+        DZ_UT *target = r >= first ? out + (r - first) * columns : acc + (r % 2) * columns;
+        if (levels == 0) {
+            if (previous == NULL) {
+                for (size_t i = 0; i < columns; i++) {
+                    target[i] = DZ_FN(gather)(planes, base + i);
+                }
+            } else {
+                for (size_t i = 0; i < columns; i++) {
+                    target[i] = (DZ_UT)(previous[i] + DZ_FN(gather)(planes, base + i));
+                }
             }
-            row[i] = DZ_FN(unzigzag)(z);
-        }
-        if (mode == 1) {
-            DZ_FN(haar_inverse)(row, columns, tmp);
-        }
-        DZ_UT *target = r >= first ? out + (r - first) * columns : acc;
-        if (previous == NULL) {
-            memcpy(target, row, columns * sizeof(DZ_UT));
         } else {
             for (size_t i = 0; i < columns; i++) {
-                target[i] = (DZ_UT)(previous[i] + row[i]);
+                y[i] = DZ_FN(gather)(planes, base + i);
             }
+            DZ_FN(haar_inverse_add)(y, sizes, levels, previous, target, lo, next);
         }
         previous = target;
     }

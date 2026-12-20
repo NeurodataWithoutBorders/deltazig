@@ -369,18 +369,18 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
         return DZ_OK;
     }
 
-    /* Workspace: a buffer for each plane, and three rows (row, tmp, acc). */
+    /* Workspace: a buffer for each plane, the rows of decode_tile, and two rows of acc. */
     uint64_t tile_elements = min_u64(info->shape[0], info->block_rows) * info->columns;
     size_t plane_buffer = align_up((size_t)tile_elements);
-    size_t row_buffer = align_up((size_t)row_bytes);
-    status = reserve(context, planes * plane_buffer + 3 * row_buffer);
+    size_t row_work = align_up((size_t)(2 * info->columns + 4) * planes);
+    size_t acc_size = align_up((size_t)(2 * row_bytes));
+    status = reserve(context, planes * plane_buffer + row_work + acc_size);
     if (status != DZ_OK) {
         return status;
     }
     uint8_t *work = context->work;
     void *row = work + planes * plane_buffer;
-    void *tmp = work + planes * plane_buffer + row_buffer;
-    void *acc = work + planes * plane_buffer + 2 * row_buffer;
+    void *acc = work + planes * plane_buffer + row_work;
 
     uint64_t entry_size = 1u + 5u * planes;
     const uint8_t *directory = chunk + header_size;
@@ -423,10 +423,10 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
         uint8_t *out = values + (size_t)((tile_start + first - first_row) * row_bytes);
         size_t columns = (size_t)info->columns;
         switch (planes) {
-        case 1: decode_tile_8(plane_data, columns, mode, first, last, (uint8_t *)out, row, tmp, acc); break;
-        case 2: decode_tile_16(plane_data, columns, mode, first, last, (uint16_t *)out, row, tmp, acc); break;
-        case 4: decode_tile_32(plane_data, columns, mode, first, last, (uint32_t *)out, row, tmp, acc); break;
-        default: decode_tile_64(plane_data, columns, mode, first, last, (uint64_t *)out, row, tmp, acc); break;
+        case 1: decode_tile_8(plane_data, columns, mode, first, last, (uint8_t *)out, row, acc); break;
+        case 2: decode_tile_16(plane_data, columns, mode, first, last, (uint16_t *)out, row, acc); break;
+        case 4: decode_tile_32(plane_data, columns, mode, first, last, (uint32_t *)out, row, acc); break;
+        default: decode_tile_64(plane_data, columns, mode, first, last, (uint64_t *)out, row, acc); break;
         }
     }
     return DZ_OK;
@@ -526,13 +526,13 @@ typedef struct coded_tile {
  * recommends into the slots of arena, each of slot_size bytes.
  */
 static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_t columns, unsigned planes,
-                       int mode, uint8_t *const *plane_buffers, void *row, void *tmp, uint8_t *arena,
+                       int mode, uint8_t *const *plane_buffers, void *row, uint8_t *arena,
                        size_t slot_size, coded_tile *coded) {
     switch (planes) {
-    case 1: encode_tile_8(x, rows, columns, mode, plane_buffers, row, tmp); break;
-    case 2: encode_tile_16((const uint16_t *)x, rows, columns, mode, plane_buffers, row, tmp); break;
-    case 4: encode_tile_32((const uint32_t *)x, rows, columns, mode, plane_buffers, row, tmp); break;
-    default: encode_tile_64((const uint64_t *)x, rows, columns, mode, plane_buffers, row, tmp); break;
+    case 1: encode_tile_8(x, rows, columns, mode, plane_buffers, row); break;
+    case 2: encode_tile_16((const uint16_t *)x, rows, columns, mode, plane_buffers, row); break;
+    case 4: encode_tile_32((const uint32_t *)x, rows, columns, mode, plane_buffers, row); break;
+    default: encode_tile_64((const uint64_t *)x, rows, columns, mode, plane_buffers, row); break;
     }
     size_t plane_size = rows * columns;
     coded->total = 0;
@@ -599,10 +599,10 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
 
     size_t tile_elements = (size_t)(max_rows * columns);
     size_t plane_buffer = align_up(tile_elements);
-    size_t row_buffer = align_up((size_t)columns * planes);
+    size_t row_buffer = align_up((size_t)(3 * columns + 4) * planes);
     size_t slot_size = align_up(ZSTD_compressBound(tile_elements));
     size_t arena_size = planes * slot_size;
-    status = reserve(context, planes * plane_buffer + 2 * row_buffer + 2 * arena_size);
+    status = reserve(context, planes * plane_buffer + row_buffer + 2 * arena_size);
     if (status != DZ_OK) {
         return status;
     }
@@ -612,9 +612,8 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         plane_buffers[k] = work + k * plane_buffer;
     }
     void *row = work + planes * plane_buffer;
-    void *tmp = work + planes * plane_buffer + row_buffer;
-    uint8_t *arenas[2] = {work + planes * plane_buffer + 2 * row_buffer,
-                          work + planes * plane_buffer + 2 * row_buffer + arena_size};
+    uint8_t *arenas[2] = {work + planes * plane_buffer + row_buffer,
+                          work + planes * plane_buffer + row_buffer + arena_size};
 
     ZSTD_CCtx_reset(context->cctx, ZSTD_reset_session_and_parameters);
     if (ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_compressionLevel, options->zstd_level)) ||
@@ -648,10 +647,10 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         coded_tile coded;
         if (t == 0 && mode == DZ_MODE_TRIAL) {
             coded_tile haar;
-            status = encode_tile(context, x, rows, (size_t)columns, planes, 0, plane_buffers, row, tmp, arenas[0],
+            status = encode_tile(context, x, rows, (size_t)columns, planes, 0, plane_buffers, row, arenas[0],
                                  slot_size, &coded);
             if (status == DZ_OK) {
-                status = encode_tile(context, x, rows, (size_t)columns, planes, 1, plane_buffers, row, tmp,
+                status = encode_tile(context, x, rows, (size_t)columns, planes, 1, plane_buffers, row,
                                      arenas[1], slot_size, &haar);
             }
             if (status != DZ_OK) {
@@ -662,7 +661,7 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
                 coded = haar;
             }
         } else {
-            status = encode_tile(context, x, rows, (size_t)columns, planes, mode, plane_buffers, row, tmp,
+            status = encode_tile(context, x, rows, (size_t)columns, planes, mode, plane_buffers, row,
                                  arenas[0], slot_size, &coded);
             if (status != DZ_OK) {
                 return status;
