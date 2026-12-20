@@ -590,6 +590,9 @@ size_t dz_encoded_size_bound_groups(uint8_t dtype, uint8_t ndim, const uint64_t 
     if (block_rows == 0) {
         block_rows = recommended_rows(dtype, shape[0], group);
     }
+    if (min_u64(shape[0], block_rows) * group > MAX_TILE_ELEMENTS) {
+        return 0;
+    }
     /* At most n0 row blocks and C column groups, whose product fits, by check_shape. */
     uint64_t tiles = ((shape[0] - 1) / block_rows + 1) * ((columns - 1) / group + 1);
     uint64_t directory;
@@ -685,6 +688,13 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     if (max_rows * group > MAX_TILE_ELEMENTS) {
         return DZ_ERROR_ARGUMENT;
     }
+    /*
+     * A row of one value is not changed by the Haar transform, so with tiles of
+     * one column (G = 1 or C = 1) both modes give tiles of the same length, and
+     * the trial chooses mode 0 without encoding the first tile twice.
+     */
+    int mode = options->mode == DZ_MODE_TRIAL && group == 1 ? 0 : options->mode;
+    int trial = mode == DZ_MODE_TRIAL;
     unsigned planes = dtype_bytes(dtype);
     uint64_t tiles = ((shape[0] - 1) / block_rows + 1) * groups;
     size_t header_size = FIXED_HEADER_SIZE + 8u * ndim;
@@ -701,17 +711,17 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     }
 
     /*
-     * Workspace: a buffer for each plane, the rows of encode_tile, and two arenas
-     * of coded planes. A tile and a row hold at most 2^27 elements, so each size
-     * is less than 2^35 bytes, but the total can exceed SIZE_MAX where size_t has
-     * 32 bits.
+     * Workspace: a buffer for each plane, the rows of encode_tile, and an arena
+     * of coded planes for each mode that is tried. A tile and a row hold at most
+     * 2^27 elements, so each size is less than 2^35 bytes, but the total can
+     * exceed SIZE_MAX where size_t has 32 bits.
      */
     size_t tile_elements = (size_t)(max_rows * group);
     uint64_t plane_buffer = align_up(tile_elements);
     uint64_t row_buffer = align_up((3 * group + 4) * planes);
     uint64_t slot_bytes = align_up(ZSTD_compressBound(tile_elements));
     uint64_t arena_size = planes * slot_bytes;
-    uint64_t work_size = planes * plane_buffer + row_buffer + 2 * arena_size;
+    uint64_t work_size = planes * plane_buffer + row_buffer + (trial ? 2u : 1u) * arena_size;
     if (work_size > SIZE_MAX) {
         return DZ_ERROR_SIZE_LIMIT;
     }
@@ -727,7 +737,7 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     }
     void *row = work + (size_t)(planes * plane_buffer);
     uint8_t *arenas[2] = {work + (size_t)(planes * plane_buffer + row_buffer),
-                          work + (size_t)(planes * plane_buffer + row_buffer + arena_size)};
+                          trial ? work + (size_t)(planes * plane_buffer + row_buffer + arena_size) : NULL};
 
     ZSTD_CCtx_reset(context->cctx, ZSTD_reset_session_and_parameters);
     if (ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_compressionLevel, options->zstd_level)) ||
@@ -754,7 +764,6 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     const uint8_t *rows_in = values;
     size_t row_bytes = (size_t)columns * planes;
     size_t offset = directory_end;
-    int mode = options->mode;
     for (uint64_t t = 0; t < tiles; t++) {
         uint64_t b = t / groups;
         uint64_t g = t % groups;
@@ -762,7 +771,7 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         size_t tile_columns = (size_t)min_u64(group, columns - g * group);
         const uint8_t *x = rows_in + (size_t)(b * block_rows) * row_bytes + (size_t)(g * group) * planes;
         coded_tile coded;
-        if (t == 0 && mode == DZ_MODE_TRIAL) {
+        if (t == 0 && trial) {
             coded_tile haar;
             status = encode_tile(context, x, rows, tile_columns, (size_t)columns, planes, 0, plane_buffers, row,
                                  arenas[0], slot_size, &coded);

@@ -506,7 +506,9 @@ def encode(array, block_rows=None, mode="trial", code_plane=None, group_columns=
         raise ValueError(f"group_columns is {group_columns}, and C is {columns}")
     if block_rows is None:
         block_rows = recommended_block_rows(array.shape, nbytes, group_columns)
-    if block_rows < 1 or min(array.shape[0], block_rows) * group_columns > MAX_TILE_ELEMENTS:
+    if not 1 <= block_rows <= 2**32 - 1:
+        raise ValueError(f"block_rows {block_rows} is not between 1 and 2^32 - 1")
+    if min(array.shape[0], block_rows) * group_columns > MAX_TILE_ELEMENTS:
         raise ValueError(f"block_rows {block_rows} gives a tile of more than 2^27 elements")
     if code_plane is None:
         code_plane = recommended_plane_coding

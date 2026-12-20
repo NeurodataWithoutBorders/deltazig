@@ -121,3 +121,10 @@ def test_recommended_block_rows_of_long_chunks():
 def test_recommended_block_rows_of_a_row_longer_than_a_tile():
     with pytest.raises(ValueError):
         ref.recommended_block_rows((1, 2**27 + 1), 1)
+
+
+@pytest.mark.parametrize("block_rows", [0, 2**32])
+def test_encode_rejects_block_rows_outside_its_header_field(block_rows):
+    """B is a 32-bit field of at least 1, so other values are rejected before the header is written."""
+    with pytest.raises(ValueError, match="between 1 and 2\\^32 - 1"):
+        ref.encode(np.zeros((3, 2), dtype="<i2"), block_rows=block_rows)

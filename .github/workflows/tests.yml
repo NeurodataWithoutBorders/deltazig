@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libzstd-dev pkg-config
-          python -m pip install numpy zstandard==0.26.0 pytest
+          python -m pip install numpy==2.5.5 zstandard==0.26.0 pytest
       - name: Reference decoder
         run: python -m pytest -q reference
       - name: Test files are those that generate_conformance.py writes
@@ -59,7 +59,7 @@ jobs:
           make -C zstd/lib -j"$(nproc)" lib-release
           sudo make -C zstd/lib install PREFIX=/usr/local
           sudo ldconfig
-          python -m pip install numpy zstandard==0.26.0 pytest
+          python -m pip install numpy==2.5.5 zstandard==0.26.0 pytest
       - name: C library
         run: |
           make -C c
