@@ -11,8 +11,8 @@ These rules apply to people and to coding agents. Code can be written and benchm
 ## Test files decide what is correct
 
 - An implementation is correct if it decodes every valid test file to its array and rejects every invalid one (`SPEC.md`, section 10). Run the test files before saying that a change is done.
-- The reference decoder (Python and NumPy) follows `SPEC.md` step by step and is the decoder of record. If a fast decoder and the reference decoder disagree on a valid file, the fast decoder is wrong, or the specification is ambiguous.
-- Two implementations written independently from the specification are welcome: where they disagree, the specification has a gap.
+- The reference decoder (Python and NumPy) follows `SPEC.md` step by step, so that it can be checked against the specification by reading it, and the data stay readable if the fast library is no longer maintained. If any two decoders disagree on a valid file, the specification decides which one is wrong. If it does not decide, it is ambiguous and must be corrected first.
+- Two implementations written independently from the specification are welcome, because where they disagree, one of them has a bug or the specification has a gap.
 
 ## Explore freely, decide in writing
 
