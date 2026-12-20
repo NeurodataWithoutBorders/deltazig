@@ -1,0 +1,81 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libzstd-dev pkg-config
+          python -m pip install numpy zstandard==0.26.0 pytest
+      - name: Reference decoder
+        run: python -m pytest -q reference
+      - name: Test files are those that generate_conformance.py writes
+        run: |
+          python reference/generate_conformance.py
+          git status --porcelain conformance
+          test -z "$(git status --porcelain conformance)"
+      - name: C library
+        run: make -C c test PYTHON=python
+      - name: C library with AddressSanitizer and UndefinedBehaviorSanitizer
+        run: |
+          make -C c asan
+          cd c
+          LD_PRELOAD="$(gcc -print-file-name=libasan.so)" ASAN_OPTIONS=detect_leaks=0 \
+            DELTAZIG_LIBRARY=build-asan/libdeltazig.so python -m pytest -q -p no:cacheprovider tests
+      - name: Mutated test files under the sanitizers
+        run: |
+          make -C c fuzz
+          c/build-asan/mutate 200000 1 conformance/valid/*.dzig conformance/invalid/*.dzig
+
+  linux-zstd-1-6:
+    # libzstd 1.6.0, the version in zstandard 0.26.0, which the reference decoder uses.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: facebook/zstd
+          ref: v1.6.0
+          path: zstd
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          make -C zstd/lib -j"$(nproc)" lib-release
+          sudo make -C zstd/lib install PREFIX=/usr/local
+          sudo ldconfig
+          python -m pip install numpy zstandard==0.26.0 pytest
+      - name: C library
+        run: |
+          make -C c
+          ldd c/build/libdeltazig.so | grep /usr/local/lib/libzstd
+          make -C c test PYTHON=python
+
+  i386:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib pkg-config libzstd-dev:i386
+      - name: C library with a 32-bit size_t
+        env:
+          PKG_CONFIG_PATH: /usr/lib/i386-linux-gnu/pkgconfig
+        run: make -C c size-limit CC="gcc -m32"
