@@ -20,6 +20,14 @@ deltazig is a lossless compression format for multichannel integer time series, 
 
 The transform has been prototyped as a Blosc2 filter, [blosc2-deltazig](https://github.com/rly/blosc2-deltazig), whose compression ratio and speed are measured in the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark ([results](https://rly.github.io/ephys-lossless-compression/)).
 
+## Related work
+
+- The integer Haar transform of mode 1 is the S-transform, used in lossless image coding.
+- Zigzag encoding maps small signed values to small unsigned values, as in Protocol Buffers.
+- Sprintz (Blalock et al., 2018) also predicts each value from the previous sample of its channel, and packs the differences into bits rather than compressing byte planes (see DECISIONS.md).
+- Blosc2's bytedelta filter takes differences between consecutive bytes of each shuffled byte stream, rather than between consecutive values of a channel.
+- Audio codecs such as FLAC and WavPack remove the signal that the two channels of a stereo recording share. The cross-channel modes do the same across many channels.
+
 ## License
 
 BSD 3-Clause. See [LICENSE](LICENSE).
