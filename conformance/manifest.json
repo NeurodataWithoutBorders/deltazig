@@ -761,7 +761,7 @@
   {
    "name": "ndim_33",
    "condition": 3,
-   "description": "ndim is 33",
+   "description": "ndim is 33, with a directory of one tile",
    "chunk": "invalid/ndim_33.dzig"
   },
   {
@@ -791,25 +791,25 @@
   {
    "name": "dimension_0",
    "condition": 5,
-   "description": "the shape is (300, 0)",
+   "description": "the shape is (300, 0), with a directory of three tiles",
    "chunk": "invalid/dimension_0.dzig"
   },
   {
    "name": "dimension_0_first",
    "condition": 5,
-   "description": "the shape is (0, 16)",
+   "description": "the shape is (0, 16), of no tiles, so the directory is empty",
    "chunk": "invalid/dimension_0_first.dzig"
   },
   {
    "name": "elements_2_64",
    "condition": 5,
-   "description": "the shape is (2^32, 2^32), of 2^64 elements",
+   "description": "the shape is (2^32, 2^32), of 2^64 elements, with G = 1 and no directory, which conditions 6 and 7 also reject",
    "chunk": "invalid/elements_2_64.dzig"
   },
   {
    "name": "decoded_size_2_64",
    "condition": 5,
-   "description": "int32 of shape (2^62,), whose decoded size is 2^64 bytes",
+   "description": "int32 of shape (2^62,), whose decoded size is 2^64 bytes, with no directory, which condition 7 also rejects",
    "chunk": "invalid/decoded_size_2_64.dzig"
   },
   {
@@ -827,19 +827,19 @@
   {
    "name": "tile_2_27_plus_1_rows",
    "condition": 6,
-   "description": "shape (2^27 + 1,) and B = 2^27 + 1",
+   "description": "shape (2^27 + 1,) and B = 2^27 + 1, with a directory of one tile",
    "chunk": "invalid/tile_2_27_plus_1_rows.dzig"
   },
   {
    "name": "tile_2_27_plus_2_columns",
    "condition": 6,
-   "description": "shape (2, 2^26 + 1) and B = 2, a tile of 2^27 + 2 elements",
+   "description": "shape (2, 2^26 + 1) and B = 2, a tile of 2^27 + 2 elements, with a directory of one tile",
    "chunk": "invalid/tile_2_27_plus_2_columns.dzig"
   },
   {
    "name": "row_above_2_27",
    "condition": 6,
-   "description": "a row of 2^27 + 1 elements",
+   "description": "a row of 2^27 + 1 elements, with a directory of one tile",
    "chunk": "invalid/row_above_2_27.dzig"
   },
   {
@@ -1061,7 +1061,7 @@
   {
    "name": "columns_2_32_plus_16",
    "condition": 7,
-   "description": "uint8 of shape (1, 2^32 + 16) with G = 16, which equals C modulo 2^32, so the directory of 2^28 + 1 column groups does not fit in the chunk",
+   "description": "uint8 of shape (1, 2^32 + 16) with G = 16, which equals C modulo 2^32, so the directory of 2^28 + 1 column groups does not fit in the chunk, which holds the directory of one tile, valid for C = 16",
    "chunk": "invalid/columns_2_32_plus_16.dzig"
   },
   {

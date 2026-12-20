@@ -3,6 +3,7 @@
 import json
 import math
 import pathlib
+import struct
 
 import numpy as np
 import pytest
@@ -12,6 +13,7 @@ import generate_conformance
 
 CONFORMANCE = pathlib.Path(__file__).resolve().parent.parent / "conformance"
 MANIFEST = json.loads((CONFORMANCE / "manifest.json").read_text())
+INVALID = {entry["name"]: entry for entry in MANIFEST["invalid"]}
 
 
 def expected_array(entry):
@@ -128,3 +130,34 @@ def test_encode_rejects_block_rows_outside_its_header_field(block_rows):
     """B is a 32-bit field of at least 1, so other values are rejected before the header is written."""
     with pytest.raises(ValueError, match="between 1 and 2\\^32 - 1"):
         ref.encode(np.zeros((3, 2), dtype="<i2"), block_rows=block_rows)
+
+
+@pytest.mark.parametrize("mode", [2, [0, 2, 0]])
+def test_encode_rejects_unknown_modes(mode):
+    """A mode other than 0 and 1 is rejected, so that the encoder never writes a chunk that condition 8 rejects."""
+    with pytest.raises(ValueError):
+        ref.encode(np.zeros((3, 2), dtype="<i2"), block_rows=1, mode=mode)
+
+
+@pytest.mark.parametrize(
+    "name, limit, value",
+    [
+        ("ndim_33", "MAX_NDIM", 33),
+        ("tile_2_27_plus_1_rows", "MAX_TILE_ELEMENTS", 2**28),
+        ("tile_2_27_plus_2_columns", "MAX_TILE_ELEMENTS", 2**28),
+        ("row_above_2_27", "MAX_TILE_ELEMENTS", 2**28),
+    ],
+)
+def test_invalid_file_breaks_only_its_limit(monkeypatch, name, limit, value):
+    """With the limit that a file breaks raised, its header and directory pass conditions 1 to 10."""
+    monkeypatch.setattr(ref, limit, value)
+    chunk = (CONFORMANCE / INVALID[name]["chunk"]).read_bytes()
+    ref.parse_directory(chunk, ref.parse_header(chunk))
+
+
+def test_columns_2_32_plus_16_is_valid_with_c_modulo_2_32():
+    """A decoder that keeps C in 32 bits reads a shape of (1, 16), for which the file is a valid chunk of zeros."""
+    chunk = bytearray((CONFORMANCE / INVALID["columns_2_32_plus_16"]["chunk"]).read_bytes())
+    assert struct.unpack_from("<Q", chunk, 32)[0] == 2**32 + 16
+    struct.pack_into("<Q", chunk, 32, 16)
+    assert np.array_equal(ref.decode(bytes(chunk)), np.zeros((1, 16), dtype=np.uint8))

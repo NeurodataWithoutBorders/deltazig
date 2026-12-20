@@ -521,9 +521,14 @@ def encode(array, block_rows=None, mode="trial", code_plane=None, group_columns=
     elif mode in MODES:
         modes = [mode] * len(tiles)
     else:
-        modes = list(mode)
+        try:
+            modes = list(mode)
+        except TypeError:
+            raise ValueError(f"mode {mode!r} is not 0, 1, \"trial\" or a sequence of modes") from None
         if len(modes) != len(tiles):
             raise ValueError(f"{len(modes)} modes for {len(tiles)} tiles")
+        if any(m not in MODES for m in modes):
+            raise ValueError(f"the modes {modes} are not all 0 or 1")
 
     header = MAGIC + bytes([VERSION_MAJOR, VERSION_MINOR, dtype_code, array.ndim])
     header += struct.pack("<4I", 0, block_rows, group_columns, 0)

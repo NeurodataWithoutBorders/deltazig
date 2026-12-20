@@ -31,7 +31,8 @@
 #define CODING_STORED 0
 #define CODING_ZERO 1
 #define CODING_ZSTD 2
-#define ALIGNMENT 64u
+/* Each part of a workspace starts at a multiple of this many bytes from its start, which malloc aligns for any element type. */
+#define PART_OFFSET_MULTIPLE 64u
 
 struct dz_context {
     ZSTD_DCtx *dctx;
@@ -73,7 +74,7 @@ const char *dz_status_string(int status) {
     case DZ_ERROR_HEADER_TOO_SHORT: return "the chunk is shorter than the header";
     case DZ_ERROR_SHAPE: return "a dimension is 0, or the number of elements or the decoded size exceeds 2^64 - 1";
     case DZ_ERROR_TILES: return "group_columns is 0 or greater than C, or a tile has more than 2^27 elements";
-    case DZ_ERROR_DIRECTORY: return "the chunk is shorter than the header and the directory";
+    case DZ_ERROR_DIRECTORY: return "the header and the directory exceed 2^64 - 1 bytes, or the chunk is shorter than them";
     case DZ_ERROR_UNKNOWN_MODE_OR_CODING: return "a mode or a plane coding is not known";
     case DZ_ERROR_PLANE_LENGTH: return "a stored or zero plane has the wrong length";
     case DZ_ERROR_PAYLOAD_LENGTH: return "the sum of the plane lengths differs from the length of the payload";
@@ -341,7 +342,7 @@ static int decode_zstd_plane(dz_context *context, const uint8_t *data, size_t le
 }
 
 static uint64_t align_up(uint64_t n) {
-    return (n + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT;
+    return (n + PART_OFFSET_MULTIPLE - 1) / PART_OFFSET_MULTIPLE * PART_OFFSET_MULTIPLE;
 }
 
 static int reserve(dz_context *context, size_t size) {
@@ -539,12 +540,15 @@ static int check_shape(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint6
         }
     }
     uint64_t size;
-    if (mul_u64(elements, dtype_bytes(dtype), &size) || size > SIZE_MAX) {
-        return DZ_ERROR_SIZE_LIMIT;
+    if (mul_u64(elements, dtype_bytes(dtype), &size)) {
+        return DZ_ERROR_ARGUMENT;
     }
     *columns = elements / shape[0];
     if (*columns > MAX_TILE_ELEMENTS) {
         return DZ_ERROR_ARGUMENT;
+    }
+    if (size > SIZE_MAX) {
+        return DZ_ERROR_SIZE_LIMIT;
     }
     return DZ_OK;
 }
