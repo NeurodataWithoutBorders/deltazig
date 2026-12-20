@@ -68,6 +68,7 @@ def zstd_frame(
     content_size_bytes=None,
     checksum=False,
     reserved_bit=False,
+    unused_bit=False,
 ):
     if content_size is None:
         content_size = len(content)
@@ -77,7 +78,7 @@ def zstd_frame(
     if content_size_bytes == 1:
         assert single_segment
     did_flag = {0: 0, 1: 1, 2: 2, 4: 3}[len(dictionary_id)]
-    descriptor = (size_flag << 6) | (single_segment << 5) | (reserved_bit << 3) | (checksum << 2) | did_flag
+    descriptor = (size_flag << 6) | (single_segment << 5) | (unused_bit << 4) | (reserved_bit << 3) | (checksum << 2) | did_flag
     frame = struct.pack("<I", ref.ZSTD_MAGIC) + bytes([descriptor])
     if not single_segment:
         frame += bytes([window_descriptor])
@@ -270,6 +271,12 @@ def valid_files(w, rng):
     chunk = ref.encode(large, block_rows=LARGE_TILE_SHAPE[0], mode=1)
     w.add_valid("tile_2_27", "one tile of exactly 2^27 elements, mode 1", large, chunk, rule=rule)
 
+    # The arrays below are not drawn from rng, so that the files above do not change.
+    coder = lambda plane: (ref.CODING_ZSTD, zstd_frame(plane, unused_bit=True))
+    w.add_valid("zstd_raw_unused_bit", "zstd frames whose Unused_Bit is set, which RFC 8878 (section 3.1.1.1.1.3) says a decoder does not interpret", small, ref.encode(small, block_rows=10, mode=1, code_plane=coder))
+    many = (np.arange(6 * 3, dtype=np.int16) * 37 % 101 - 50).reshape((6,) + (1,) * 30 + (3,))
+    w.add_valid("ndim_32", "a chunk of 32 dimensions, the most that section 6.1 allows, of shape (6, 1, ..., 1, 3)", many, ref.encode(many, block_rows=4, mode=1))
+
 
 def invalid_files(w, rng):
     array = recording(rng, (300, 16), "int16")
@@ -394,6 +401,21 @@ def invalid_files(w, rng):
     corrupt[block + 3] |= 0b11
     coder = coder_with({0: lambda plane: (ref.CODING_ZSTD, bytes(corrupt))})
     w.add_invalid("zstd_treeless_first_block", 11, "a frame whose first block has Treeless literals, with no earlier Huffman table", ref.encode(noisy, block_rows=1000, mode=0, code_plane=coder))
+
+    # Sums and products that a decoder computing in 32 bits would get wrong (section 7).
+    zstd_planes = [(t, k) for t, entry in enumerate(entries) for k, coding in enumerate(entry.codings) if coding == ref.CODING_ZSTD]
+    (ta, ka), (tb, kb) = zstd_planes[:2]
+    pair = entries[ta].lengths[ka] + entries[tb].lengths[kb]
+    wrapped = patch(patch(base, entry_offset(ta, ka) + 1, "<I", 2**32 - 1), entry_offset(tb, kb) + 1, "<I", pair + 1)
+    w.add_invalid("plane_lengths_wrap_2_32", 10, "two zstd planes have lengths 2^32 - 1 and the sum of their lengths plus 1, so the plane lengths add up to the payload length plus 2^32", wrapped)
+    w.add_invalid("columns_2_32_plus_16", 6, "uint8 of shape (1, 2^32 + 16) with G = 16, which equals C modulo 2^32", header_only(0x00, (1, 2**32 + 16), 1, 16))
+
+    # A decoder checks the whole directory and the payload length before it decodes any zstd frame.
+    first_plane = directory_end
+    assert entries[0].codings[0] == ref.CODING_ZSTD
+    bad_frame = patch(base, first_plane, "<B", base[first_plane] ^ 0xFF)
+    w.add_invalid("zstd_bad_tile_0_mode_in_tile_2", 8, "the zstd frame of plane 0 of tile 0 has a bad magic number (condition 11), and tile 2 has mode 255", patch(bad_frame, entry_offset(2), "<B", 255))
+    w.add_invalid("zstd_bad_tile_0_payload_extra_byte", 10, "the zstd frame of plane 0 of tile 0 has a bad magic number (condition 11), and one byte follows the last plane", bad_frame + b"\x00")
 
 
 def byte_plane_of(array):

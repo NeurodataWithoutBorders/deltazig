@@ -172,10 +172,12 @@ An encoded chunk holds its own parameters, so the same bytes serve as an HDF5 ch
 The directory `conformance/` holds the test files of this document, listed in `conformance/manifest.json`. Each is an encoded chunk with the array it decodes to (as a .npy file, or, for an array too large to store, such as the tile of 2^27 elements below, as a rule that generates it), or an encoded chunk that a decoder MUST reject. They cover at least:
 
 - every element type, each mode, and the extreme values of each type;
-- one column, a row of 1 to 33 columns, 383, 384 and 385 columns, and a 1-dimensional and a 3-dimensional chunk;
+- one column, a row of 1 to 33 columns, 383, 384 and 385 columns, and a 1-dimensional, a 3-dimensional and a 32-dimensional chunk;
 - a last row block shorter than B, B greater than n0, and a tile of exactly 2^27 elements;
 - each condition of the zstd plane coding (section 6.3): two frames, a skippable frame, trailing bytes, a frame of a version before RFC 8878, no declared content size, a nonzero Dictionary_ID, and a window above 2^27 bytes;
-- every plane coding, zstd frames with and without a content checksum, a stored plane that zstd could have made shorter, and a chunk with tiles in different modes;
+- every plane coding, zstd frames with and without a content checksum, a zstd frame whose Unused_Bit is set, a stored plane that zstd could have made shorter, and a chunk with tiles in different modes;
+- sums and products that do not fit in 32 bits, such as plane lengths whose sum equals the payload length modulo 2^32 and a C that equals G modulo 2^32;
+- a chunk whose first tile has an invalid zstd frame and whose directory or payload length also fails a condition, for which the condition of the directory or the payload length is reported, because those conditions are checked for every tile before any zstd frame;
 - each condition of section 7, as a chunk that must be rejected. Each invalid file is labeled with the number of the condition that it violates, and no earlier condition holds for it.
 
 A decoder conforms if it decodes every valid test file to its array and rejects every invalid one. An encoder conforms if every chunk it writes is decoded to its input by the reference decoder.
