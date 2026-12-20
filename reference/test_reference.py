@@ -128,6 +128,13 @@ def test_encode_rejects_block_rows_outside_its_header_field(block_rows):
         ref.encode(np.zeros((3, 2), dtype="<i2"), block_rows=block_rows)
 
 
+@pytest.mark.parametrize("mode", [2, [0, 2, 0]])
+def test_encode_rejects_unknown_modes(mode):
+    """A mode other than 0 and 1 is rejected, so that the encoder never writes a chunk that condition 8 rejects."""
+    with pytest.raises(ValueError):
+        ref.encode(np.zeros((3, 2), dtype="<i2"), block_rows=1, mode=mode)
+
+
 @pytest.mark.parametrize(
     "name, limit, value",
     [
