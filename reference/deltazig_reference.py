@@ -77,6 +77,11 @@ def code_from_dtype(dtype):
     return signed | int(math.log2(dtype.itemsize))
 
 
+def ceil_div(a, b):
+    """The ceiling of a / b, for positive integers, exact for integers of any size."""
+    return -(-a // b)
+
+
 def unsigned_of_width(nbytes):
     return np.dtype(f"<u{nbytes}")
 
@@ -95,8 +100,8 @@ def row_block_rows(n0, block_rows, row_block):
 
 def tile_regions(n0, columns, block_rows, group_columns):
     """The first row, R, the first column and Ct of every tile, in the order of section 4."""
-    row_blocks = math.ceil(n0 / block_rows)
-    groups = math.ceil(columns / group_columns)
+    row_blocks = ceil_div(n0, block_rows)
+    groups = ceil_div(columns, group_columns)
     regions = []
     for b in range(row_blocks):
         for g in range(groups):
@@ -363,7 +368,7 @@ def parse_directory(chunk, header):
     """Section 6.2, with conditions 7 to 10 of section 7."""
     nbytes = header.nbytes
     entry_size = 1 + 5 * nbytes
-    tiles = math.ceil(header.shape[0] / header.block_rows) * math.ceil(header.columns / header.group_columns)
+    tiles = ceil_div(header.shape[0], header.block_rows) * ceil_div(header.columns, header.group_columns)
     directory_end = header.size + tiles * entry_size
     if directory_end > MAX_U64:
         raise DecodeError(7, f"the header and the directory take {directory_end} bytes")
@@ -448,12 +453,14 @@ def recommended_block_rows(shape, nbytes, group_columns=None):
     """The value of B that section 8 recommends, for G = group_columns (by default C)."""
     n0 = shape[0]
     columns = group_columns or math.prod(shape[1:])
+    if columns > MAX_TILE_ELEMENTS:
+        raise ValueError(f"a tile row of {columns} elements does not fit in a tile of at most 2^27 elements")
     row_bytes = columns * nbytes
     by_cache = min(2000, 1_536_000 // row_bytes)
-    by_tile_bytes = math.ceil(65_536 / row_bytes)
+    by_tile_bytes = ceil_div(65_536, row_bytes)
     longest = min(n0, MAX_TILE_ELEMENTS // columns, max(64, by_tile_bytes, by_cache))
-    tiles = math.ceil(n0 / longest)
-    return math.ceil(n0 / tiles)
+    tiles = ceil_div(n0, longest)
+    return ceil_div(n0, tiles)
 
 
 def recommended_plane_coding(plane, level=ZSTD_LEVEL, checksum=False):

@@ -3,8 +3,9 @@
  * time series. This library encodes and decodes chunks of format version 0.1,
  * as defined in SPEC.md, including chunks of several column groups.
  *
- * Values are read and written in little-endian byte order, in C order, and the
- * buffers of values must be aligned for the element type. The library has no
+ * Values are read and written in little-endian byte order, in C order. A buffer
+ * of values must start at a multiple of the element size in bytes, and a call
+ * with any other buffer returns DZ_ERROR_ARGUMENT. The library has no
  * global state. A context holds reusable buffers, and one context is used by
  * one thread at a time.
  */

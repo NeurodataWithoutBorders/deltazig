@@ -340,7 +340,7 @@ static int decode_zstd_plane(dz_context *context, const uint8_t *data, size_t le
     return DZ_OK;
 }
 
-static size_t align_up(size_t n) {
+static uint64_t align_up(uint64_t n) {
     return (n + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT;
 }
 
@@ -376,11 +376,12 @@ static int decode_region(dz_context *context, const uint8_t *chunk, size_t chunk
     if (all_columns) {
         column_count = info->columns;
     }
+    unsigned planes = dtype_bytes(info->dtype);
     if (first_row > info->shape[0] || row_count > info->shape[0] - first_row ||
-        first_column > info->columns || column_count > info->columns - first_column) {
+        first_column > info->columns || column_count > info->columns - first_column ||
+        (uintptr_t)values % planes != 0) {
         return DZ_ERROR_ARGUMENT;
     }
-    unsigned planes = dtype_bytes(info->dtype);
     uint64_t row_bytes = column_count * planes; /* at most the decoded size */
     uint64_t output_size;
     if (mul_u64(row_count, row_bytes, &output_size) || output_size > values_capacity) {
@@ -390,19 +391,27 @@ static int decode_region(dz_context *context, const uint8_t *chunk, size_t chunk
         return DZ_OK;
     }
 
-    /* Workspace: a buffer for each plane, the rows of decode_tile, and two rows of acc. */
+    /*
+     * Workspace: a buffer for each plane, the rows of decode_tile, and two rows
+     * of acc. A tile and a row hold at most 2^27 elements, so each size is less
+     * than 2^34 bytes, but the total can exceed SIZE_MAX where size_t has 32 bits.
+     */
     uint64_t group = info->group_columns;
-    uint64_t largest_tile = min_u64(info->shape[0], info->block_rows) * group;
-    size_t plane_buffer = align_up((size_t)largest_tile);
-    size_t row_work = align_up((size_t)(2 * group + 4) * planes);
-    size_t acc_size = align_up((size_t)(2 * group * planes));
-    status = reserve(context, planes * plane_buffer + row_work + acc_size);
+    uint64_t tile_elements = min_u64(info->shape[0], info->block_rows) * group;
+    uint64_t plane_buffer = align_up(tile_elements);
+    uint64_t row_work = align_up((2 * group + 4) * planes);
+    uint64_t acc_size = align_up(2 * group * planes);
+    uint64_t work_size = planes * plane_buffer + row_work + acc_size;
+    if (work_size > SIZE_MAX) {
+        return DZ_ERROR_SIZE_LIMIT;
+    }
+    status = reserve(context, (size_t)work_size);
     if (status != DZ_OK) {
         return status;
     }
     uint8_t *work = context->work;
-    void *row = work + planes * plane_buffer;
-    void *acc = work + planes * plane_buffer + row_work;
+    void *row = work + (size_t)(planes * plane_buffer);
+    void *acc = work + (size_t)(planes * plane_buffer + row_work);
 
     uint64_t entry_size = 1u + 5u * planes;
     const uint8_t *directory = chunk + header_size;
@@ -434,7 +443,7 @@ static int decode_region(dz_context *context, const uint8_t *chunk, size_t chunk
         for (unsigned k = 0; k < planes; k++) {
             uint8_t coding = entry[1 + 5 * k];
             uint32_t length = read_u32(entry + 2 + 5 * k);
-            uint8_t *buffer = work + k * plane_buffer;
+            uint8_t *buffer = work + (size_t)(k * plane_buffer);
             if (coding == CODING_STORED) {
                 plane_data[k] = chunk + offset;
             } else if (coding == CODING_ZERO) {
@@ -449,6 +458,7 @@ static int decode_region(dz_context *context, const uint8_t *chunk, size_t chunk
             }
             offset += length;
         }
+        /* first, last, column_first and column_last are at most the tile's rows or columns, at most 2^27. */
         size_t first = (size_t)(first_row > tile_start ? first_row - tile_start : 0);
         size_t last = (size_t)min_u64(rows, end_row - tile_start);
         size_t column_first = (size_t)(first_column > column_start ? first_column - column_start : 0);
@@ -583,12 +593,10 @@ size_t dz_encoded_size_bound_groups(uint8_t dtype, uint8_t ndim, const uint64_t 
     /* At most n0 row blocks and C column groups, whose product fits, by check_shape. */
     uint64_t tiles = ((shape[0] - 1) / block_rows + 1) * ((columns - 1) / group + 1);
     uint64_t directory;
-    if (mul_u64(tiles, 1u + 5u * dtype_bytes(dtype), &directory)) {
-        return 0;
-    }
     uint64_t data = shape[0] * columns * dtype_bytes(dtype); /* fits, by check_shape */
     uint64_t total;
-    if (add_u64(FIXED_HEADER_SIZE + 8u * ndim, directory, &total) || add_u64(total, data, &total) ||
+    if (mul_u64(tiles, 1u + 5u * dtype_bytes(dtype), &directory) ||
+        add_u64(FIXED_HEADER_SIZE + 8u * ndim, directory, &total) || add_u64(total, data, &total) ||
         total > SIZE_MAX) {
         return 0;
     }
@@ -667,6 +675,9 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     if (options->group_columns > columns) {
         return DZ_ERROR_ARGUMENT;
     }
+    if ((uintptr_t)values % dtype_bytes(dtype) != 0) {
+        return DZ_ERROR_ARGUMENT;
+    }
     uint64_t group = options->group_columns ? options->group_columns : columns;
     uint64_t groups = (columns - 1) / group + 1;
     uint32_t block_rows = options->block_rows ? options->block_rows : recommended_rows(dtype, shape[0], group);
@@ -678,29 +689,45 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     uint64_t tiles = ((shape[0] - 1) / block_rows + 1) * groups;
     size_t header_size = FIXED_HEADER_SIZE + 8u * ndim;
     size_t entry_size = 1u + 5u * planes;
-    /* The directory is smaller than the values, whose size fits in size_t. */
-    size_t directory_end = header_size + (size_t)tiles * entry_size;
+    /* With one-byte elements, one column and B = 1, the directory is larger than the values. */
+    uint64_t directory_size, directory_end64;
+    if (mul_u64(tiles, entry_size, &directory_size) || add_u64(header_size, directory_size, &directory_end64) ||
+        directory_end64 > SIZE_MAX) {
+        return DZ_ERROR_SIZE_LIMIT;
+    }
+    size_t directory_end = (size_t)directory_end64;
     if (chunk_capacity < directory_end) {
         return DZ_ERROR_OUTPUT_TOO_SMALL;
     }
 
-    size_t largest_tile = (size_t)(max_rows * group);
-    size_t plane_buffer = align_up(largest_tile);
-    size_t row_buffer = align_up((size_t)(3 * group + 4) * planes);
-    size_t slot_size = align_up(ZSTD_compressBound(largest_tile));
-    size_t arena_size = planes * slot_size;
-    status = reserve(context, planes * plane_buffer + row_buffer + 2 * arena_size);
+    /*
+     * Workspace: a buffer for each plane, the rows of encode_tile, and two arenas
+     * of coded planes. A tile and a row hold at most 2^27 elements, so each size
+     * is less than 2^35 bytes, but the total can exceed SIZE_MAX where size_t has
+     * 32 bits.
+     */
+    size_t tile_elements = (size_t)(max_rows * group);
+    uint64_t plane_buffer = align_up(tile_elements);
+    uint64_t row_buffer = align_up((3 * group + 4) * planes);
+    uint64_t slot_bytes = align_up(ZSTD_compressBound(tile_elements));
+    uint64_t arena_size = planes * slot_bytes;
+    uint64_t work_size = planes * plane_buffer + row_buffer + 2 * arena_size;
+    if (work_size > SIZE_MAX) {
+        return DZ_ERROR_SIZE_LIMIT;
+    }
+    size_t slot_size = (size_t)slot_bytes;
+    status = reserve(context, (size_t)work_size);
     if (status != DZ_OK) {
         return status;
     }
     uint8_t *work = context->work;
     uint8_t *plane_buffers[8];
     for (unsigned k = 0; k < planes; k++) {
-        plane_buffers[k] = work + k * plane_buffer;
+        plane_buffers[k] = work + (size_t)(k * plane_buffer);
     }
-    void *row = work + planes * plane_buffer;
-    uint8_t *arenas[2] = {work + planes * plane_buffer + row_buffer,
-                          work + planes * plane_buffer + row_buffer + arena_size};
+    void *row = work + (size_t)(planes * plane_buffer);
+    uint8_t *arenas[2] = {work + (size_t)(planes * plane_buffer + row_buffer),
+                          work + (size_t)(planes * plane_buffer + row_buffer + arena_size)};
 
     ZSTD_CCtx_reset(context->cctx, ZSTD_reset_session_and_parameters);
     if (ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_compressionLevel, options->zstd_level)) ||

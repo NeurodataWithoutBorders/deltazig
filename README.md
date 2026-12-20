@@ -37,7 +37,7 @@ Planned:
 
 ## Prototype
 
-The transform has been prototyped as a Blosc2 filter, [blosc2-deltazig](https://github.com/rly/blosc2-deltazig), whose compression ratio and speed are measured in the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark ([results](https://rly.github.io/ephys-lossless-compression/)).
+A prototype of the transform as a Blosc2 filter is at [blosc2-deltazig](https://github.com/rly/blosc2-deltazig). The format's compression ratio and speed are measured through the C library in the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark ([results](https://rly.github.io/ephys-lossless-compression/)).
 
 ## Related work
 

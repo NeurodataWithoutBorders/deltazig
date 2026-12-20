@@ -198,6 +198,23 @@ def test_output_too_small(context):
     assert LIBRARY.dz_decode(context, chunk, len(chunk), out.ctypes.data, out.nbytes, None) == -100
 
 
+@pytest.mark.parametrize("dtype", ["<i2", "<u4", "<i8"])
+def test_misaligned_values(context, dtype):
+    """A buffer of values that starts half an element past an aligned address is rejected, and nothing is written to it."""
+    array = np.arange(60, dtype=dtype).reshape(20, 3)
+    chunk = c_encode(context, array)
+    raw = np.zeros(array.nbytes + 16, dtype=np.uint8)
+    address = raw.ctypes.data + (-raw.ctypes.data % 8) + array.itemsize // 2
+    assert LIBRARY.dz_decode(context, chunk, len(chunk), address, array.nbytes, None) == -102
+    assert LIBRARY.dz_decode_rows(context, chunk, len(chunk), 0, 1, address, array.nbytes, None) == -102
+    assert not raw.any()
+    shape = (ctypes.c_uint64 * 2)(*array.shape)
+    out = ctypes.create_string_buffer(len(chunk) + 1000)
+    size = ctypes.c_size_t()
+    code = ref.code_from_dtype(array.dtype)
+    assert LIBRARY.dz_encode(context, address, code, 2, shape, None, out, len(out), ctypes.byref(size)) == -102
+
+
 @pytest.mark.parametrize("dtype", generate_conformance.DTYPES)
 def test_encoder_round_trip(context, dtype):
     """Chunks written by the C encoder are decoded to their input by the reference decoder."""
@@ -258,7 +275,11 @@ def test_encoder_follows_section_8(context):
 
 
 def test_recommended_block_rows():
-    for shape, dtype in [((100_000, 384), 2), ((100_000, 16), 2), ((100_000,), 2), ((1000, 512, 512), 2), ((50, 384), 2), ((10, 2**27), 1), ((10**6, 3), 8)]:
+    shapes = [((100_000, 384), 2), ((100_000, 16), 2), ((100_000,), 2), ((1000, 512, 512), 2), ((50, 384), 2), ((10, 2**27), 1), ((10**6, 3), 8)]
+    if ctypes.sizeof(ctypes.c_size_t) == 8:
+        # A chunk of 1.7 x 10^19 bytes, whose size fits in a 64-bit size_t only.
+        shapes.append(((46_723_957_197_556_003, 356), 1))
+    for shape, dtype in shapes:
         dims = (ctypes.c_uint64 * len(shape))(*shape)
         code = int(math.log2(dtype))
         assert LIBRARY.dz_recommended_block_rows(code, len(shape), dims) == ref.recommended_block_rows(shape, dtype)
