@@ -27,7 +27,7 @@ The format works less well on values that lie on a grid, such as recordings resc
 
 - A C library in C11 with a C API, which the HDF5 filter, the Zarr codec and the WebAssembly build call.
 - A reference decoder in Python and NumPy, which follows the specification step by step.
-- A decoder in Rust, written from the specification without reading the C library, as a second implementation that can disagree with the first. Compiled to WebAssembly, it could also serve readers in the browser, such as Neurosift, which open files from any source.
+- A decoder in Rust, with a pure-Rust zstd decoder, written from the specification without reading the C library, as a second implementation. Compiled to WebAssembly, it could also serve browser readers such as Neurosift.
 - An HDF5 filter, for HDF5 and NWB files read with h5py, PyNWB, MATLAB and other readers that load HDF5 filter plugins.
 - A Zarr v3 codec, for zarr-python.
 - A WebAssembly build, for HDF5 and Zarr readers in the browser, such as h5wasm and zarrita.js.
