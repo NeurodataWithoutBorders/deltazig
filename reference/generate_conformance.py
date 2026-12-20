@@ -3,11 +3,17 @@
 Usage: python generate_conformance.py [output directory]
 
 The valid files are written with the reference encoder. The invalid files are
-valid files with bytes changed, or zstd frames built by hand, so that each one
-violates exactly the condition of SPEC.md section 7 that it is labeled with,
-and no earlier condition. The output depends on the version of libzstd, so the
-files in conformance/ are the test files, and this script records how they
-were made.
+valid files with bytes changed, zstd frames built by hand, or headers built by
+hand. In each one, the condition of SPEC.md section 7 that it is labeled with
+holds, and no earlier condition. Some files test the order of the conditions,
+and their descriptions name the later conditions that also hold. A header
+built by hand is followed by a directory of zero planes, so that a decoder
+that only accepts or rejects chunks fails the file if it does not check the
+labeled condition. The exceptions have no directory: elements_2_64 and
+decoded_size_2_64, because theirs would take more than 2^34 bytes, and
+directory_size_2_64, which tests the size of its directory. The output depends
+on the version of libzstd, so the files in conformance/ are the test files,
+and this script records how they were made.
 """
 
 import json
@@ -190,6 +196,11 @@ def header_only(dtype_code, shape, block_rows, group_columns, *, magic=ref.MAGIC
     return chunk + struct.pack(f"<{len(shape)}Q", *shape)
 
 
+def zero_directory(nbytes, tiles):
+    """A directory of tiles in mode 0 whose planes are coded as zero, for elements of nbytes bytes."""
+    return (bytes([0]) + struct.pack("<BI", ref.CODING_ZERO, 0) * nbytes) * tiles
+
+
 def valid_files(w, rng):
     for dtype in DTYPES:
         array = recording(rng, (300, 5), dtype)
@@ -306,7 +317,7 @@ def invalid_files(w, rng):
     w.add_invalid("flags_high_bit", 3, "bit 31 of flags is set", patch(base, 8, "<I", 2**31))
     w.add_invalid("reserved_set", 3, "the reserved field is 1", patch(base, 20, "<I", 1))
     w.add_invalid("ndim_0", 3, "ndim is 0", base[:7] + bytes([0]) + base[8:])
-    w.add_invalid("ndim_33", 3, "ndim is 33", header_only(0x11, (10,) + (1,) * 32, 10, 1))
+    w.add_invalid("ndim_33", 3, "ndim is 33, with a directory of one tile", header_only(0x11, (10,) + (1,) * 32, 10, 1) + zero_directory(2, 1))
     w.add_invalid("block_rows_0", 3, "B is 0", patch(base, 12, "<I", 0))
     w.add_invalid("block_rows_0_short", 3, "B is 0 in a chunk of 24 bytes, so the header is also incomplete", patch(base[:24], 12, "<I", 0))
 
@@ -315,18 +326,18 @@ def invalid_files(w, rng):
     w.add_invalid("header_truncated", 4, "a header of ndim 2 cut to 39 bytes", base[:39])
 
     # Condition 5.
-    w.add_invalid("dimension_0", 5, "the shape is (300, 0)", header_only(0x11, (300, 0), 100, 0))
-    w.add_invalid("dimension_0_first", 5, "the shape is (0, 16)", header_only(0x11, (0, 16), 100, 16))
-    w.add_invalid("elements_2_64", 5, "the shape is (2^32, 2^32), of 2^64 elements", header_only(0x00, (2**32, 2**32), 1, 1))
-    w.add_invalid("decoded_size_2_64", 5, "int32 of shape (2^62,), whose decoded size is 2^64 bytes", header_only(0x12, (2**62,), 1, 1))
+    w.add_invalid("dimension_0", 5, "the shape is (300, 0), with a directory of three tiles", header_only(0x11, (300, 0), 100, 0) + zero_directory(2, 3))
+    w.add_invalid("dimension_0_first", 5, "the shape is (0, 16), of no tiles, so the directory is empty", header_only(0x11, (0, 16), 100, 16))
+    w.add_invalid("elements_2_64", 5, "the shape is (2^32, 2^32), of 2^64 elements, with G = 1 and no directory, which conditions 6 and 7 also reject", header_only(0x00, (2**32, 2**32), 1, 1))
+    w.add_invalid("decoded_size_2_64", 5, "int32 of shape (2^62,), whose decoded size is 2^64 bytes, with no directory, which condition 7 also rejects", header_only(0x12, (2**62,), 1, 1))
 
     # Condition 6.
     w.add_invalid("group_columns_above_c", 6, "G = 17 with C = 16", patch(base, 16, "<I", 17))
     w.add_invalid("group_columns_below_c", 6, "G = 8 with C = 16", patch(base, 16, "<I", 8))
     w.add_invalid("group_columns_0", 6, "G = 0", patch(base, 16, "<I", 0))
-    w.add_invalid("tile_2_27_plus_1_rows", 6, "shape (2^27 + 1,) and B = 2^27 + 1", header_only(0x00, (2**27 + 1,), 2**27 + 1, 1))
-    w.add_invalid("tile_2_27_plus_2_columns", 6, "shape (2, 2^26 + 1) and B = 2, a tile of 2^27 + 2 elements", header_only(0x00, (2, 2**26 + 1), 2, 2**26 + 1))
-    w.add_invalid("row_above_2_27", 6, "a row of 2^27 + 1 elements", header_only(0x00, (1, 2**27 + 1), 1, 2**27 + 1))
+    w.add_invalid("tile_2_27_plus_1_rows", 6, "shape (2^27 + 1,) and B = 2^27 + 1, with a directory of one tile", header_only(0x00, (2**27 + 1,), 2**27 + 1, 1) + zero_directory(1, 1))
+    w.add_invalid("tile_2_27_plus_2_columns", 6, "shape (2, 2^26 + 1) and B = 2, a tile of 2^27 + 2 elements, with a directory of one tile", header_only(0x00, (2, 2**26 + 1), 2, 2**26 + 1) + zero_directory(1, 1))
+    w.add_invalid("row_above_2_27", 6, "a row of 2^27 + 1 elements, with a directory of one tile", header_only(0x00, (1, 2**27 + 1), 1, 2**27 + 1) + zero_directory(1, 1))
 
     # Condition 7.
     w.add_invalid("directory_truncated", 7, "a chunk cut in the middle of its directory", base[: header.size + entry_size + 3])
@@ -408,7 +419,7 @@ def invalid_files(w, rng):
     pair = entries[ta].lengths[ka] + entries[tb].lengths[kb]
     wrapped = patch(patch(base, entry_offset(ta, ka) + 1, "<I", 2**32 - 1), entry_offset(tb, kb) + 1, "<I", pair + 1)
     w.add_invalid("plane_lengths_wrap_2_32", 10, "two zstd planes have lengths 2^32 - 1 and the sum of their lengths plus 1, so the plane lengths add up to the payload length plus 2^32", wrapped)
-    w.add_invalid("columns_2_32_plus_16", 6, "uint8 of shape (1, 2^32 + 16) with G = 16, which equals C modulo 2^32", header_only(0x00, (1, 2**32 + 16), 1, 16))
+    w.add_invalid("columns_2_32_plus_16", 6, "uint8 of shape (1, 2^32 + 16) with G = 16, which equals C modulo 2^32, and a directory of one tile, which is valid for C = 16", header_only(0x00, (1, 2**32 + 16), 1, 16) + zero_directory(1, 1))
 
     # A decoder checks the whole directory and the payload length before it decodes any zstd frame.
     first_plane = directory_end
