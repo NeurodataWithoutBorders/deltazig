@@ -107,3 +107,13 @@ def test_recommended_block_rows():
     assert ref.recommended_block_rows((1000, 512, 512), 2) == 63
     assert ref.recommended_block_rows((64 * 4, 512, 512), 2) == 64
     assert ref.recommended_block_rows((50, 384), 2) == 50
+
+
+def test_recommended_block_rows_of_long_chunks():
+    """B is exact for any n0: 2000 (T - 1) + 3 rows of 356 bytes are divided into T tiles of at most B0 = 2000 rows."""
+    assert ref.recommended_block_rows((2000 * 23_361_978_598_778 + 3, 356), 1) == 2000
+
+
+def test_recommended_block_rows_of_a_row_longer_than_a_tile():
+    with pytest.raises(ValueError):
+        ref.recommended_block_rows((1, 2**27 + 1), 1)

@@ -200,7 +200,11 @@ def test_encoder_follows_section_8(context):
 
 
 def test_recommended_block_rows():
-    for shape, dtype in [((100_000, 384), 2), ((100_000, 16), 2), ((100_000,), 2), ((1000, 512, 512), 2), ((50, 384), 2), ((10, 2**27), 1), ((10**6, 3), 8)]:
+    shapes = [((100_000, 384), 2), ((100_000, 16), 2), ((100_000,), 2), ((1000, 512, 512), 2), ((50, 384), 2), ((10, 2**27), 1), ((10**6, 3), 8)]
+    if ctypes.sizeof(ctypes.c_size_t) == 8:
+        # A chunk of 1.7 x 10^19 bytes, whose size fits in a 64-bit size_t only.
+        shapes.append(((46_723_957_197_556_003, 356), 1))
+    for shape, dtype in shapes:
         dims = (ctypes.c_uint64 * len(shape))(*shape)
         code = int(math.log2(dtype))
         assert LIBRARY.dz_recommended_block_rows(code, len(shape), dims) == ref.recommended_block_rows(shape, dtype)
