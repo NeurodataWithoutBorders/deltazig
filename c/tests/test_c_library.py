@@ -38,6 +38,7 @@ class EncodeOptions(ctypes.Structure):
         ("mode", ctypes.c_int),
         ("zstd_level", ctypes.c_int),
         ("zstd_checksum", ctypes.c_int),
+        ("group_columns", ctypes.c_uint32),
     ]
 
 
@@ -49,10 +50,16 @@ LIBRARY.dz_decode_rows.argtypes = [
     ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint64, ctypes.c_uint64,
     ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(Info),
 ]
-LIBRARY.dz_encoded_size_bound.restype = ctypes.c_size_t
-LIBRARY.dz_encoded_size_bound.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32]
+LIBRARY.dz_decode_region.argtypes = [
+    ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+    ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(Info),
+]
+LIBRARY.dz_encoded_size_bound_groups.restype = ctypes.c_size_t
+LIBRARY.dz_encoded_size_bound_groups.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32, ctypes.c_uint32]
 LIBRARY.dz_recommended_block_rows.restype = ctypes.c_uint32
 LIBRARY.dz_recommended_block_rows.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64)]
+LIBRARY.dz_recommended_block_rows_groups.restype = ctypes.c_uint32
+LIBRARY.dz_recommended_block_rows_groups.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32]
 LIBRARY.dz_encode.argtypes = [
     ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64),
     ctypes.POINTER(EncodeOptions), ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t),
@@ -81,15 +88,15 @@ def c_decode(context, chunk):
     return status, (out if status == 0 else None)
 
 
-def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0):
+def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, group_columns=0):
     array = np.ascontiguousarray(array.astype(array.dtype.newbyteorder("<")))
     shape = (ctypes.c_uint64 * array.ndim)(*array.shape)
     dtype_code = ref.code_from_dtype(array.dtype)
-    bound = LIBRARY.dz_encoded_size_bound(dtype_code, array.ndim, shape, block_rows)
+    bound = LIBRARY.dz_encoded_size_bound_groups(dtype_code, array.ndim, shape, block_rows, group_columns)
     assert bound > 0
     out = ctypes.create_string_buffer(bound)
     size = ctypes.c_size_t()
-    options = EncodeOptions(block_rows, mode, level, checksum)
+    options = EncodeOptions(block_rows, mode, level, checksum, group_columns)
     status = LIBRARY.dz_encode(context, array.ctypes.data, dtype_code, array.ndim, shape, ctypes.byref(options), out, bound, ctypes.byref(size))
     assert status == 0, status
     return out.raw[: size.value]
@@ -135,6 +142,46 @@ def test_decode_rows(context, entry):
         status = LIBRARY.dz_decode_rows(context, chunk, len(chunk), first, count, out.ctypes.data, out.nbytes, None)
         assert status == 0
         assert np.array_equal(out, expected[first : first + count]), (first, count)
+
+
+@pytest.mark.parametrize("entry", [e for e in MANIFEST["valid"] if isinstance(e["array"], str) and e["name"] != "one_element"], ids=lambda e: e["name"])
+def test_decode_region(context, entry):
+    """Every region of rows and columns is decoded to the same values as the region of the whole chunk."""
+    chunk = (CONFORMANCE / entry["chunk"]).read_bytes()
+    expected = np.load(CONFORMANCE / entry["array"])
+    n0 = expected.shape[0]
+    rows = expected.reshape(n0, -1)
+    columns = rows.shape[1]
+    rng = np.random.default_rng(len(chunk) + 1)
+    regions = {(0, n0, 0, columns), (n0 - 1, 1, columns - 1, 1), (0, n0, 0, 1)}
+    for _ in range(12):
+        first_row = int(rng.integers(0, n0))
+        first_column = int(rng.integers(0, columns))
+        regions.add((first_row, int(rng.integers(1, n0 - first_row + 1)), first_column, int(rng.integers(1, columns - first_column + 1))))
+    for first_row, row_count, first_column, column_count in sorted(regions):
+        out = np.empty((row_count, column_count), dtype=expected.dtype)
+        status = LIBRARY.dz_decode_region(context, chunk, len(chunk), first_row, row_count, first_column, column_count, out.ctypes.data, out.nbytes, None)
+        assert status == 0
+        assert np.array_equal(out, rows[first_row : first_row + row_count, first_column : first_column + column_count]), (first_row, row_count, first_column, column_count)
+
+
+def test_decode_region_checks_only_the_tiles_it_decodes(context):
+    """Section 7: a decoder of some tiles checks the zstd frames of those tiles only, here the tile of column group 1."""
+    array = generate_conformance.recording(np.random.default_rng(5), (100, 12), "int16")
+    coder = generate_conformance.coder_with({2: lambda plane: (ref.CODING_ZSTD, b"\x28\xb5\x2f\xfd\x00")})
+    chunk = ref.encode(array, block_rows=100, mode=0, group_columns=6, code_plane=coder)
+    out = np.empty((100, 6), dtype="<i2")
+    assert LIBRARY.dz_decode_region(context, chunk, len(chunk), 0, 100, 0, 6, out.ctypes.data, out.nbytes, None) == 0
+    assert np.array_equal(out, array[:, :6])
+    assert LIBRARY.dz_decode_region(context, chunk, len(chunk), 0, 100, 5, 2, out.ctypes.data, out.nbytes, None) == -11
+
+
+def test_decode_region_arguments(context):
+    chunk = (CONFORMANCE / "valid" / "groups_5_of_13_mode1.dzig").read_bytes()
+    out = np.empty((300, 13), dtype="<i2")
+    assert LIBRARY.dz_decode_region(context, chunk, len(chunk), 0, 1, 12, 2, out.ctypes.data, out.nbytes, None) == -102
+    assert LIBRARY.dz_decode_region(context, chunk, len(chunk), 0, 300, 0, 13, out.ctypes.data, out.nbytes - 1, None) == -100
+    assert LIBRARY.dz_decode_region(context, chunk, len(chunk), 5, 0, 3, 0, None, 0, None) == 0
 
 
 def test_decode_rows_checks_only_the_tiles_it_decodes(context):
@@ -192,10 +239,12 @@ def test_size_bound_is_0_for_tiles_that_dz_encode_rejects():
 
 
 def test_fixed_mode_1_on_one_column(context):
-    """With one column, mode 1 changes no value, but an encoder told to use mode 1 still writes mode 1 in the directory."""
-    array = generate_conformance.recording(np.random.default_rng(6), (5000,), "int16")
-    chunk = c_encode(context, array, 1000, 1)
-    assert {entry.mode for entry in ref.parse_directory(chunk, ref.parse_header(chunk))} == {1}
+    """In tiles of one column (C = 1 or G = 1), mode 1 changes no value, but an encoder told to use mode 1 still writes mode 1 in the directory."""
+    rng = np.random.default_rng(6)
+    for shape, group_columns in [((5000,), 0), ((5000, 4), 1)]:
+        array = generate_conformance.recording(rng, shape, "int16")
+        chunk = c_encode(context, array, 1000, 1, group_columns=group_columns)
+        assert {entry.mode for entry in ref.parse_directory(chunk, ref.parse_header(chunk))} == {1}, shape
 
 
 @pytest.mark.parametrize("dtype", ["<i2", "<u4", "<i8"])
@@ -232,6 +281,34 @@ def test_encoder_round_trip(context, dtype):
                         assert (frame[4] >> 2) & 1 == checksum
                         frames += 1
     assert frames > 0
+
+
+@pytest.mark.parametrize("dtype", generate_conformance.DTYPES)
+def test_encoder_round_trip_with_column_groups(context, dtype):
+    """Chunks of several column groups written by the C encoder are decoded to their input by the reference decoder."""
+    rng = np.random.default_rng(sum(map(ord, dtype)) + 1)
+    cases = [((300, 16), 128, 8), ((300, 13), 100, 5), ((77, 384), 0, 64), ((40, 3, 7), 9, 4), ((50, 7), 0, 1), ((30, 7), 30, 6)]
+    for shape, block_rows, group_columns in cases:
+        for array in (generate_conformance.recording(rng, shape, dtype), generate_conformance.extremes(rng, shape, dtype)):
+            for mode in (-1, 0, 1):
+                chunk = c_encode(context, array, block_rows, mode, group_columns=group_columns)
+                assert ref.parse_header(chunk).group_columns == group_columns
+                assert np.array_equal(ref.decode(chunk), array), (shape, group_columns, mode)
+
+
+def test_encoder_follows_section_8_with_column_groups(context):
+    """With G set and the other options by default, the C encoder writes the directory that the reference encoder writes."""
+    rng = np.random.default_rng(9)
+    for shape, group_columns in [((30_000, 384), 64), ((30_000, 384), 16), ((30_000, 384), 1), ((3000, 13), 5)]:
+        array = generate_conformance.recording(rng, shape, "int16")
+        c_chunk = c_encode(context, array, group_columns=group_columns)
+        r_chunk = ref.encode(array, group_columns=group_columns)
+        c_header = ref.parse_header(c_chunk)
+        assert c_chunk[: c_header.size] == r_chunk[: c_header.size]
+        c_entries = ref.parse_directory(c_chunk, c_header)
+        r_entries = ref.parse_directory(r_chunk, ref.parse_header(r_chunk))
+        assert [e.mode for e in c_entries] == [e.mode for e in r_entries]
+        assert [e.codings for e in c_entries] == [e.codings for e in r_entries]
 
 
 def test_encoder_follows_section_8(context):
@@ -297,6 +374,14 @@ def test_recommended_block_rows():
         dims = (ctypes.c_uint64 * len(shape))(*shape)
         code = int(math.log2(dtype))
         assert LIBRARY.dz_recommended_block_rows(code, len(shape), dims) == ref.recommended_block_rows(shape, dtype)
+
+
+def test_recommended_block_rows_with_column_groups():
+    for shape, group_columns in [((30_000, 384), 1), ((30_000, 384), 16), ((30_000, 384), 64), ((30_000, 384), 384), ((2500, 384), 1), ((500_000,), 1)]:
+        dims = (ctypes.c_uint64 * len(shape))(*shape)
+        assert LIBRARY.dz_recommended_block_rows_groups(1, len(shape), dims, group_columns) == ref.recommended_block_rows(shape, 2, group_columns)
+    dims = (ctypes.c_uint64 * 2)(100, 8)
+    assert LIBRARY.dz_recommended_block_rows_groups(1, 2, dims, 9) == 0
 
 
 def test_reference_chunks_decode(context):

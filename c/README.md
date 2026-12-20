@@ -1,6 +1,6 @@
 # C library
 
-A C11 library that encodes and decodes chunks of format version 0.1, with libzstd. The API is in `include/deltazig.h`. The status codes −1 to −11 are the conditions of `SPEC.md` section 7, and the library builds for little-endian processors only.
+A C11 library that encodes and decodes chunks of format version 0.1, including chunks of several column groups, with libzstd. `dz_decode_region` decodes a region of rows and columns, and decodes only the tiles that overlap it. The API is in `include/deltazig.h`. The status codes −1 to −11 are the conditions of `SPEC.md` section 7, and the library builds for little-endian processors only.
 
 ```sh
 make            # build/libdeltazig.a and the shared library, with libzstd found by pkg-config
@@ -32,3 +32,4 @@ Each run is listed with the commit whose library (`src/` and `include/`) it test
 | December 20, 2026 | e3b9ec1 | `build-asan/mutate`, from the 157 test files | 20 million | no failure |
 | December 20, 2026 | d7789ea | `build-asan/mutate` with the fuzz target of bd2b204, which decodes row ranges that end within a tile and compares them with the whole decode, from the 163 test files | 1 million | no failure |
 | December 20, 2026 | d7789ea | libFuzzer with the fuzz target of bd2b204, 3 minutes on 4 processes (`-fork=4 -max_len=65536`), from the test files other than `tile_2_27.dzig` | 24.3 million | no crash, out-of-memory error or timeout; coverage stopped growing at 292 edges |
+| December 20, 2026 | 3258558 | `build-asan/mutate`, with the fuzz target of that commit, which also compares a region of rows and columns with the whole decode, from the 177 test files | 500,000 | no failure |

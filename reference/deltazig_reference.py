@@ -1,4 +1,4 @@
-"""Reference encoder and decoder of the deltazig format, version 0.1.
+"""Reference encoder and decoder of the deltazig format, version 0.1, with column groups.
 
 The code follows SPEC.md step by step, and each function names the section
 that it implements, so that the code can be checked against the specification
@@ -40,7 +40,7 @@ CONDITIONS = {
     3: "dtype, flags, the reserved field, ndim or block_rows is invalid",
     4: "the chunk is shorter than the header",
     5: "a dimension is 0, or the number of elements or the decoded size exceeds 2^64 - 1",
-    6: "group_columns differs from C, or a tile has more than 2^27 elements",
+    6: "group_columns is 0 or greater than C, or a tile has more than 2^27 elements",
     7: "the header and the directory exceed 2^64 - 1 bytes, or the chunk is shorter than them",
     8: "a mode or a plane coding is not known",
     9: "a stored plane has a length other than R x Ct, or a zero plane a length other than 0",
@@ -98,10 +98,21 @@ def row_block_rows(n0, block_rows, row_block):
     return min(block_rows, n0 - row_block * block_rows)
 
 
-def tile_shapes(n0, columns, block_rows):
-    """The shape (R, Ct) of every tile, in the order of section 4, with G = C."""
+def tile_regions(n0, columns, block_rows, group_columns):
+    """The first row, R, the first column and Ct of every tile, in the order of section 4."""
     row_blocks = ceil_div(n0, block_rows)
-    return [(row_block_rows(n0, block_rows, b), columns) for b in range(row_blocks)]
+    groups = ceil_div(columns, group_columns)
+    regions = []
+    for b in range(row_blocks):
+        for g in range(groups):
+            first_column = g * group_columns
+            regions.append((b * block_rows, row_block_rows(n0, block_rows, b), first_column, min(group_columns, columns - first_column)))
+    return regions
+
+
+def tile_shapes(n0, columns, block_rows, group_columns):
+    """The shape (R, Ct) of every tile, in the order of section 4."""
+    return [(rows, tile_columns) for _, rows, _, tile_columns in tile_regions(n0, columns, block_rows, group_columns)]
 
 
 # Section 5: transform of one tile. The arrays hold w-bit unsigned values, and
@@ -337,7 +348,7 @@ def parse_header(chunk):
         raise DecodeError(5, f"the decoded size is {elements * dtype.itemsize} bytes")
 
     header = Header(dtype, shape, block_rows, group_columns)
-    if group_columns != header.columns:
+    if not 1 <= group_columns <= header.columns:
         raise DecodeError(6, f"group_columns is {group_columns}, and C is {header.columns}")
     largest_tile = min(shape[0], block_rows) * min(header.columns, group_columns)
     if largest_tile > MAX_TILE_ELEMENTS:
@@ -357,7 +368,7 @@ def parse_directory(chunk, header):
     """Section 6.2, with conditions 7 to 10 of section 7."""
     nbytes = header.nbytes
     entry_size = 1 + 5 * nbytes
-    tiles = ceil_div(header.shape[0], header.block_rows)
+    tiles = ceil_div(header.shape[0], header.block_rows) * ceil_div(header.columns, header.group_columns)
     directory_end = header.size + tiles * entry_size
     if directory_end > MAX_U64:
         raise DecodeError(7, f"the header and the directory take {directory_end} bytes")
@@ -383,7 +394,7 @@ def parse_directory(chunk, header):
             if coding not in CODINGS:
                 raise DecodeError(8, f"plane {k} of tile {t} has coding {coding}")
 
-    shapes = tile_shapes(header.shape[0], header.columns, header.block_rows)
+    shapes = tile_shapes(header.shape[0], header.columns, header.block_rows, header.group_columns)
     for t, (_, codings, lengths) in enumerate(raw_entries):
         plane_size = shapes[t][0] * shapes[t][1]
         for k, (coding, length) in enumerate(zip(codings, lengths)):
@@ -421,29 +432,29 @@ def decode(chunk):
     entries = parse_directory(chunk, header)
     unsigned = unsigned_of_width(header.nbytes)
     rows = np.empty((header.shape[0], header.columns), dtype=unsigned)
-    shapes = tile_shapes(header.shape[0], header.columns, header.block_rows)
-    for t, (entry, shape) in enumerate(zip(entries, shapes)):
-        plane_size = shape[0] * shape[1]
+    regions = tile_regions(header.shape[0], header.columns, header.block_rows, header.group_columns)
+    for entry, (first_row, tile_rows, first_column, tile_columns) in zip(entries, regions):
+        shape = (tile_rows, tile_columns)
+        plane_size = tile_rows * tile_columns
         planes = []
         offset = entry.offset
         for coding, length in zip(entry.codings, entry.lengths):
             planes.append(decode_plane(chunk, coding, offset, length, plane_size))
             offset += length
         z = from_byte_planes(planes, shape, header.nbytes)
-        first_row = t * header.block_rows
-        rows[first_row : first_row + shape[0]] = inverse_transform_tile(z, entry.mode)
+        rows[first_row : first_row + tile_rows, first_column : first_column + tile_columns] = inverse_transform_tile(z, entry.mode)
     return rows.view(header.dtype).reshape(header.shape)
 
 
 # Section 8: encoding.
 
 
-def recommended_block_rows(shape, nbytes):
-    """The value of B that section 8 recommends."""
+def recommended_block_rows(shape, nbytes, group_columns=None):
+    """The value of B that section 8 recommends, for G = group_columns (by default C)."""
     n0 = shape[0]
-    columns = math.prod(shape[1:])
+    columns = group_columns or math.prod(shape[1:])
     if columns > MAX_TILE_ELEMENTS:
-        raise ValueError(f"a row of {columns} elements does not fit in a tile of at most 2^27 elements")
+        raise ValueError(f"a tile row of {columns} elements does not fit in a tile of at most 2^27 elements")
     row_bytes = columns * nbytes
     by_cache = min(2000, 1_536_000 // row_bytes)
     by_tile_bytes = ceil_div(65_536, row_bytes)
@@ -471,12 +482,13 @@ def encode_tile(x, mode, code_plane):
     return entry, b"".join(data for _, data in coded)
 
 
-def encode(array, block_rows=None, mode="trial", code_plane=None):
+def encode(array, block_rows=None, mode="trial", code_plane=None, group_columns=None):
     """Encode a NumPy array of integers as a chunk.
 
-    block_rows is B, by default the value of section 8. mode is 0, 1, "trial"
-    (section 8), or a sequence with the mode of each tile. code_plane maps the
-    bytes of a plane to a (coding, data) pair, by default as in section 8.
+    block_rows is B, by default the value of section 8. group_columns is G, by
+    default C. mode is 0, 1, "trial" (section 8), or a sequence with the mode of
+    each tile. code_plane maps the bytes of a plane to a (coding, data) pair, by
+    default as in section 8.
     """
     array = np.asarray(array)
     if array.ndim < 1 or array.ndim > MAX_NDIM:
@@ -488,17 +500,21 @@ def encode(array, block_rows=None, mode="trial", code_plane=None):
     little_endian = array.astype(array.dtype.newbyteorder("<"), copy=False)
     columns = math.prod(array.shape[1:])
     rows = np.ascontiguousarray(little_endian).view(unsigned_of_width(nbytes)).reshape(array.shape[0], columns)
+    if group_columns is None:
+        group_columns = columns
+    if not 1 <= group_columns <= columns:
+        raise ValueError(f"group_columns is {group_columns}, and C is {columns}")
     if block_rows is None:
-        block_rows = recommended_block_rows(array.shape, nbytes)
+        block_rows = recommended_block_rows(array.shape, nbytes, group_columns)
     if not 1 <= block_rows <= 2**32 - 1:
         raise ValueError(f"block_rows {block_rows} is not between 1 and 2^32 - 1")
-    if min(array.shape[0], block_rows) * columns > MAX_TILE_ELEMENTS:
+    if min(array.shape[0], block_rows) * group_columns > MAX_TILE_ELEMENTS:
         raise ValueError(f"block_rows {block_rows} gives a tile of more than 2^27 elements")
     if code_plane is None:
         code_plane = recommended_plane_coding
 
-    shapes = tile_shapes(array.shape[0], columns, block_rows)
-    tiles = [rows[t * block_rows : t * block_rows + shape[0]] for t, shape in enumerate(shapes)]
+    regions = tile_regions(array.shape[0], columns, block_rows, group_columns)
+    tiles = [rows[r : r + n, c : c + m] for r, n, c, m in regions]
     if mode == "trial":
         lengths = [len(encode_tile(tiles[0], m, code_plane)[1]) for m in MODES]
         modes = [0 if lengths[0] <= lengths[1] else 1] * len(tiles)
@@ -515,7 +531,7 @@ def encode(array, block_rows=None, mode="trial", code_plane=None):
             raise ValueError(f"the modes {modes} are not all 0 or 1")
 
     header = MAGIC + bytes([VERSION_MAJOR, VERSION_MINOR, dtype_code, array.ndim])
-    header += struct.pack("<4I", 0, block_rows, columns, 0)
+    header += struct.pack("<4I", 0, block_rows, group_columns, 0)
     header += struct.pack(f"<{array.ndim}Q", *array.shape)
     entries = []
     payload = []

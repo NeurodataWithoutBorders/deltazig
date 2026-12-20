@@ -90,10 +90,10 @@ static void DZ_FN(scatter)(const DZ_UT *restrict y, size_t columns, size_t base,
 
 /*
  * Section 5 and section 6.3: transforms a tile x of rows x columns values,
- * whose rows are columns values apart, and writes its byte planes, each of
+ * whose rows are stride values apart, and writes its byte planes, each of
  * rows x columns bytes. work holds 3 * columns + 4 values.
  */
-static void DZ_FN(encode_tile)(const DZ_UT *x, size_t rows, size_t columns, int mode,
+static void DZ_FN(encode_tile)(const DZ_UT *x, size_t rows, size_t columns, size_t stride, int mode,
                                uint8_t *const *planes, DZ_UT *work) {
     DZ_UT *d = work;
     DZ_UT *y = work + columns;
@@ -101,11 +101,11 @@ static void DZ_FN(encode_tile)(const DZ_UT *x, size_t rows, size_t columns, int 
     DZ_UT *next = lo + columns / 2 + 2;
     int haar = mode == 1 && columns >= 2;
     for (size_t r = 0; r < rows; r++) {
-        const DZ_UT *current = x + r * columns;
+        const DZ_UT *current = x + r * stride;
         if (r == 0) {
             memcpy(d, current, columns * sizeof(DZ_UT));
         } else {
-            const DZ_UT *previous = current - columns;
+            const DZ_UT *previous = current - stride;
             for (size_t i = 0; i < columns; i++) {
                 d[i] = (DZ_UT)(current[i] - previous[i]);
             }
@@ -188,13 +188,15 @@ static void DZ_FN(haar_inverse_add)(const DZ_UT *restrict y, const size_t *sizes
 }
 
 /*
- * The inverse of encode_tile, for rows first to last - 1 of the tile, which
- * are written to out. Rows before first are decoded into the two rows of acc,
- * in turn, because each row is the sum of the rows before it. work holds
- * 2 * columns + 4 values, and acc 2 * columns values.
+ * The inverse of encode_tile, for rows first to last - 1 and columns
+ * column_first to column_last - 1 of the tile. Row r is written to
+ * out + (r - first) * stride. Rows that are not written whole are decoded into
+ * the two rows of acc, in turn, because each row is the sum of the rows before
+ * it. work holds 2 * columns + 4 values, and acc 2 * columns values.
  */
-static void DZ_FN(decode_tile)(const uint8_t *const *planes, size_t columns, int mode,
-                               size_t first, size_t last, DZ_UT *out, DZ_UT *work, DZ_UT *acc) {
+static void DZ_FN(decode_tile)(const uint8_t *const *planes, size_t columns, int mode, size_t first,
+                               size_t last, size_t column_first, size_t column_last, DZ_UT *out,
+                               size_t stride, DZ_UT *work, DZ_UT *acc) {
     size_t sizes[64];
     int levels = 0;
     for (size_t n = columns; mode == 1 && n >= 2; n = n - n / 2) {
@@ -205,7 +207,7 @@ static void DZ_FN(decode_tile)(const uint8_t *const *planes, size_t columns, int
         DZ_UT sum = 0;
         for (size_t r = 0; r < last; r++) {
             sum = (DZ_UT)(sum + DZ_FN(gather)(planes, r));
-            out[r] = sum;
+            out[r * stride] = sum;
         }
         return;
     }
@@ -213,9 +215,10 @@ static void DZ_FN(decode_tile)(const uint8_t *const *planes, size_t columns, int
     DZ_UT *lo = work + columns;
     DZ_UT *next = lo + columns / 2 + 2;
     const DZ_UT *previous = NULL;
+    const int whole_rows = column_first == 0 && column_last == columns;
     for (size_t r = 0; r < last; r++) {
         const size_t base = r * columns;
-        DZ_UT *target = r >= first ? out + (r - first) * columns : acc + (r % 2) * columns;
+        DZ_UT *target = r >= first && whole_rows ? out + (r - first) * stride : acc + (r % 2) * columns;
         if (levels == 0) {
             if (previous == NULL) {
                 for (size_t i = 0; i < columns; i++) {
@@ -231,6 +234,9 @@ static void DZ_FN(decode_tile)(const uint8_t *const *planes, size_t columns, int
                 y[i] = DZ_FN(gather)(planes, base + i);
             }
             DZ_FN(haar_inverse_add)(y, sizes, levels, previous, target, lo, next);
+        }
+        if (r >= first && !whole_rows) {
+            memcpy(out + (r - first) * stride, target + column_first, (column_last - column_first) * sizeof(DZ_UT));
         }
         previous = target;
     }

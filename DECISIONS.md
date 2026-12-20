@@ -34,6 +34,16 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 **Rejected.** Column groups in version 0.1, until a reader that decodes only the needed tiles shows a gain. Tiles of up to 2^32 values, which the 4-byte plane lengths would allow.
 
+## Column groups narrower than all columns, on the column-groups branch (December 20, 2026)
+
+**Chosen.** On this branch, group_columns (G) may be any value from 1 to the number of columns C, and the last group holds the remaining columns. The tiles of a chunk are ordered by row block, then by column group. Section 8 recommends G = C, unless the data are to be read a few columns at a time, and the recommended tile length is computed with G in place of C. dz_decode_region decodes only the tiles that hold a requested range of rows and columns.
+
+**Measurements** ([ephys-lossless-compression draft](https://github.com/rly/ephys-lossless-compression/blob/da52f2a/paper/draft.md), sections 5.8 and 5.10, on one Apple M1 Pro, one thread, libzstd 1.6.0). With the trial of both modes, groups of 64 columns gave harmonic mean ratios 0.2% lower than G = C on the Neuropixels AP band and 1.8% lower on the LF band, and groups of one column gave ratios 4.0% and 20% lower, because a narrower group leaves the Haar transform fewer columns to combine and its tiles are smaller. When whole chunks were decoded, groups of 64 columns decoded at 75% (AP band) and 79% (LF band) of the median speed with G = C, and groups of one column at 45% and 41%. Reading 16 channels of 10 seconds of a 384-channel AP-band recording from HDF5 with dz_decode_region took 16 ms from groups of 16 columns, 32 ms from groups of 64 columns and 102 ms with G = C. Decoding whole chunks took 116 to 133 ms with G = C and 160 to 181 ms with groups of 16 or 64 columns.
+
+**Reason.** Column groups make reads of a few columns several times faster for a reader that decodes only the tiles it needs, at a small cost in ratio for groups of 64 columns, and they make whole chunks slower to decode. An HDF5 filter receives and returns whole chunks, so readers that use the HDF5 filter pipeline would pay the cost without the gain. The change is therefore kept on this branch, with G = C as the recommended value, until a reader that decodes part of a chunk is to be used.
+
+**Rejected.** Groups of one column for reads of single columns, because they lose the gain of the Haar mode and decode whole chunks at less than half the speed, while groups of 16 columns read 16 columns as fast.
+
 ## The integer Haar transform as a mode (December 19, 2026)
 
 **Chosen.** Mode 1 applies the integer Haar transform (the S-transform) across the columns of each row of time differences (`SPEC.md`, section 5.1), so that a signal shared by neighboring columns is removed without a model of the probe.

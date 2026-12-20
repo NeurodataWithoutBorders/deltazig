@@ -1,9 +1,10 @@
 /*
  * A fuzz target for the decoder, for libFuzzer and similar tools. Each input is
  * a chunk. The target checks it, decodes it if its decoded size is at most
- * 64 MiB, and decodes a range of its rows chosen from a hash of its bytes. The
- * range may start and end anywhere, including within a tile, and may be empty.
- * Where the whole chunk is decoded, the rows must equal the rows of the whole.
+ * 64 MiB, and decodes a range of its rows and a region of rows and columns,
+ * chosen from a hash of its bytes. The ranges may start and end anywhere,
+ * including within a tile, and the range of rows may be empty. Where the whole
+ * chunk is decoded, the rows and the region must equal those of the whole.
  */
 #include <stdint.h>
 #include <stdlib.h>
@@ -71,6 +72,27 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (whole == DZ_OK && memcmp(rows, values + (size_t)first * row_bytes, rows_size) != 0) {
         abort();
     }
+    size_t element = row_bytes / (size_t)info.columns;
+    uint64_t first_column = (h >> 16) % info.columns;
+    uint64_t column_count = (h >> 48) % (info.columns - first_column) + 1;
+    size_t region_row = (size_t)column_count * element;
+    uint8_t *region = malloc(rows_size > 0 ? rows_size : 1); /* region_row * count is at most rows_size */
+    if (region == NULL) {
+        free(rows);
+        free(values);
+        return 0;
+    }
+    part = dz_decode_region(context, data, size, first, count, first_column, column_count, region, rows_size, NULL);
+    if (part != DZ_OK && (part != DZ_ERROR_ZSTD_PLANE || whole == DZ_OK)) {
+        abort();
+    }
+    for (uint64_t r = 0; whole == DZ_OK && r < count; r++) {
+        const uint8_t *expected = values + (size_t)(first + r) * row_bytes + (size_t)first_column * element;
+        if (memcmp(region + (size_t)r * region_row, expected, region_row) != 0) {
+            abort();
+        }
+    }
+    free(region);
     free(rows);
     free(values);
     return 0;
