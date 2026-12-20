@@ -6,6 +6,7 @@ A C11 library that encodes and decodes chunks of format version 0.1, including c
 make            # build/libdeltazig.a and the shared library, with libzstd found by pkg-config
 make test       # the test files, and comparisons with the reference decoder (Python with NumPy, zstandard and pytest)
 make size-limit CC="gcc -m32"   # build/size_limit, which checks that DZ_ERROR_SIZE_LIMIT is returned in a 32-bit build for a workspace of more than 4 GiB
+make conformance CC="gcc -m32"  # build/run_conformance, which decodes the test files with no Python, in any build that make can run
 make asan       # the library built with AddressSanitizer and UndefinedBehaviorSanitizer, in build-asan/
 make fuzz       # build-asan/mutate ITERATIONS SEED FILE..., which passes mutated test files to the fuzz target
 make libfuzzer FUZZ_CC=$(brew --prefix llvm)/bin/clang   # build-fuzz/decode_fuzzer, with libFuzzer

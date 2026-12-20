@@ -2,6 +2,7 @@
 #   make            the static and shared libraries in build/
 #   make test       the conformance and differential tests (needs Python with NumPy, zstandard and pytest)
 #   make size-limit build/size_limit, which checks the size limit of a 32-bit build, such as CC="gcc -m32"
+#   make conformance build/run_conformance, which runs the test files with no Python, in any build such as CC="gcc -m32"
 #   make asan       the libraries built with AddressSanitizer and UndefinedBehaviorSanitizer, in build-asan/
 #   make fuzz       build-asan/mutate, which passes mutated test files to the fuzz target under the sanitizers
 #   make libfuzzer  build-fuzz/decode_fuzzer, the fuzz target with libFuzzer, built with FUZZ_CC (a clang that ships libFuzzer)
@@ -45,6 +46,10 @@ size-limit: $(BUILD)/libdeltazig.a
 	$(CC) -std=c11 $(CFLAGS) $(WARNINGS) -Iinclude tests/size_limit.c $(BUILD)/libdeltazig.a $(ZSTD_LIBS) -o $(BUILD)/size_limit
 	$(BUILD)/size_limit
 
+conformance: $(BUILD)/libdeltazig.a
+	$(CC) -std=c11 $(CFLAGS) $(WARNINGS) -Iinclude tests/run_conformance.c $(BUILD)/libdeltazig.a $(ZSTD_LIBS) -o $(BUILD)/run_conformance
+	$(BUILD)/run_conformance ../conformance
+
 asan:
 	$(MAKE) BUILD=build-asan CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" LDFLAGS="-fsanitize=address,undefined"
 
@@ -60,4 +65,4 @@ libfuzzer:
 clean:
 	rm -rf build build-asan build-fuzz
 
-.PHONY: all test size-limit asan fuzz libfuzzer clean
+.PHONY: all test size-limit conformance asan fuzz libfuzzer clean

@@ -112,6 +112,6 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 **Chosen.** deltazig, for the same two steps. On December 19, 2026, deltazig was not taken on PyPI, npm, crates.io or conda-forge.
 
-**Rejected.** diffzig (previous entry), because it is hard to say.
+**Rejected.** diffzig (previous entry), because it is also hard to say.
 
 **Accepted risk.** The name can be read as that of a project written in the Zig programming language. Zig has a small user base, mostly of systems programmers, which is unlikely to overlap with the users of this format, and the zig in the name refers to zigzag encoding.
