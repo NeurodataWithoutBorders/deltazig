@@ -1,0 +1,238 @@
+"""Tests of the C library, through ctypes, against the test files and the reference decoder."""
+
+import ctypes
+import json
+import math
+import os
+import pathlib
+
+import numpy as np
+import pytest
+
+import deltazig_reference as ref
+import generate_conformance
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+CONFORMANCE = ROOT / "conformance"
+MANIFEST = json.loads((CONFORMANCE / "manifest.json").read_text())
+LIBRARY_NAME = "libdeltazig.dylib" if os.uname().sysname == "Darwin" else "libdeltazig.so"
+LIBRARY = ctypes.CDLL(os.environ.get("DELTAZIG_LIBRARY", str(ROOT / "c" / "build" / LIBRARY_NAME)))
+
+
+class Info(ctypes.Structure):
+    _fields_ = [
+        ("dtype", ctypes.c_uint8),
+        ("ndim", ctypes.c_uint8),
+        ("block_rows", ctypes.c_uint32),
+        ("group_columns", ctypes.c_uint32),
+        ("shape", ctypes.c_uint64 * 32),
+        ("columns", ctypes.c_uint64),
+        ("tiles", ctypes.c_uint64),
+        ("decoded_size", ctypes.c_uint64),
+    ]
+
+
+class EncodeOptions(ctypes.Structure):
+    _fields_ = [
+        ("block_rows", ctypes.c_uint32),
+        ("mode", ctypes.c_int),
+        ("zstd_level", ctypes.c_int),
+        ("zstd_checksum", ctypes.c_int),
+    ]
+
+
+LIBRARY.dz_context_create.restype = ctypes.c_void_p
+LIBRARY.dz_context_free.argtypes = [ctypes.c_void_p]
+LIBRARY.dz_inspect.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(Info)]
+LIBRARY.dz_decode.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(Info)]
+LIBRARY.dz_decode_rows.argtypes = [
+    ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint64, ctypes.c_uint64,
+    ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(Info),
+]
+LIBRARY.dz_encoded_size_bound.restype = ctypes.c_size_t
+LIBRARY.dz_encoded_size_bound.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32]
+LIBRARY.dz_recommended_block_rows.restype = ctypes.c_uint32
+LIBRARY.dz_recommended_block_rows.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64)]
+LIBRARY.dz_encode.argtypes = [
+    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64),
+    ctypes.POINTER(EncodeOptions), ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t),
+]
+
+
+@pytest.fixture(scope="module")
+def context():
+    handle = LIBRARY.dz_context_create()
+    assert handle
+    yield handle
+    LIBRARY.dz_context_free(handle)
+
+
+def c_decode(context, chunk):
+    """Returns (status, array or None)."""
+    info = Info()
+    status = LIBRARY.dz_inspect(chunk, len(chunk), ctypes.byref(info))
+    if status != 0:
+        decode_status = LIBRARY.dz_decode(context, chunk, len(chunk), None, 0, None)
+        assert decode_status == status, "dz_inspect and dz_decode disagree"
+        return status, None
+    dtype = ref.dtype_from_code(info.dtype)
+    out = np.empty(tuple(info.shape[: info.ndim]), dtype=dtype)
+    status = LIBRARY.dz_decode(context, chunk, len(chunk), out.ctypes.data, out.nbytes, None)
+    return status, (out if status == 0 else None)
+
+
+def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0):
+    array = np.ascontiguousarray(array.astype(array.dtype.newbyteorder("<")))
+    shape = (ctypes.c_uint64 * array.ndim)(*array.shape)
+    dtype_code = ref.code_from_dtype(array.dtype)
+    bound = LIBRARY.dz_encoded_size_bound(dtype_code, array.ndim, shape, block_rows)
+    assert bound > 0
+    out = ctypes.create_string_buffer(bound)
+    size = ctypes.c_size_t()
+    options = EncodeOptions(block_rows, mode, level, checksum)
+    status = LIBRARY.dz_encode(context, array.ctypes.data, dtype_code, array.ndim, shape, ctypes.byref(options), out, bound, ctypes.byref(size))
+    assert status == 0, status
+    return out.raw[: size.value]
+
+
+def expected_array(entry):
+    if isinstance(entry["array"], str):
+        return np.load(CONFORMANCE / entry["array"])
+    rule = entry["array"]
+    assert rule["rule"] == "index_mod_251"
+    k = np.arange(math.prod(rule["shape"]), dtype=np.uint64)
+    return (k % 251).astype(rule["dtype"]).reshape(rule["shape"])
+
+
+@pytest.mark.parametrize("entry", MANIFEST["valid"], ids=lambda e: e["name"])
+def test_valid_file(context, entry):
+    status, decoded = c_decode(context, (CONFORMANCE / entry["chunk"]).read_bytes())
+    expected = expected_array(entry)
+    assert status == 0
+    assert decoded.dtype == expected.dtype and decoded.shape == expected.shape
+    assert np.array_equal(decoded, expected)
+
+
+@pytest.mark.parametrize("entry", MANIFEST["invalid"], ids=lambda e: e["name"])
+def test_invalid_file(context, entry):
+    chunk = (CONFORMANCE / entry["chunk"]).read_bytes()
+    status, _ = c_decode(context, chunk)
+    assert status == -entry["condition"]
+
+
+@pytest.mark.parametrize("entry", [e for e in MANIFEST["valid"] if isinstance(e["array"], str)], ids=lambda e: e["name"])
+def test_decode_rows(context, entry):
+    chunk = (CONFORMANCE / entry["chunk"]).read_bytes()
+    expected = np.load(CONFORMANCE / entry["array"])
+    n0 = expected.shape[0]
+    rng = np.random.default_rng(len(chunk))
+    ranges = {(0, n0), (n0 - 1, 1), (0, 1)}
+    for _ in range(10):
+        first = int(rng.integers(0, n0))
+        ranges.add((first, int(rng.integers(1, n0 - first + 1))))
+    for first, count in sorted(ranges):
+        out = np.empty((count,) + expected.shape[1:], dtype=expected.dtype)
+        status = LIBRARY.dz_decode_rows(context, chunk, len(chunk), first, count, out.ctypes.data, out.nbytes, None)
+        assert status == 0
+        assert np.array_equal(out, expected[first : first + count]), (first, count)
+
+
+def test_decode_rows_checks_only_the_tiles_it_decodes(context):
+    """Section 7: a decoder of some tiles checks the zstd frames of those tiles only."""
+    chunk = (CONFORMANCE / "invalid" / "zstd_last_tile.dzig").read_bytes()
+    out = np.empty((5, 3), dtype="<i2")
+    assert LIBRARY.dz_decode_rows(context, chunk, len(chunk), 0, 5, out.ctypes.data, out.nbytes, None) == 0
+    assert LIBRARY.dz_decode_rows(context, chunk, len(chunk), 5, 5, out.ctypes.data, out.nbytes, None) == -11
+
+
+def test_output_too_small(context):
+    chunk = (CONFORMANCE / "valid" / "int16_mode0.dzig").read_bytes()
+    out = np.empty(300 * 5 - 1, dtype="<i2")
+    assert LIBRARY.dz_decode(context, chunk, len(chunk), out.ctypes.data, out.nbytes, None) == -100
+
+
+@pytest.mark.parametrize("dtype", generate_conformance.DTYPES)
+def test_encoder_round_trip(context, dtype):
+    """Chunks written by the C encoder are decoded to their input by the reference decoder."""
+    rng = np.random.default_rng(sum(map(ord, dtype)))
+    cases = [((300, 5), 128), ((1000,), 0), ((77, 384), 0), ((40, 3, 7), 9), ((5, 1), 1), ((3000, 16), 0)]
+    for shape, block_rows in cases:
+        for array in (generate_conformance.recording(rng, shape, dtype), generate_conformance.extremes(rng, shape, dtype)):
+            for mode in (-1, 0, 1):
+                for checksum in (0, 1):
+                    chunk = c_encode(context, array, block_rows, mode, checksum=checksum)
+                    assert np.array_equal(ref.decode(chunk), array), (shape, mode)
+
+
+def test_encoder_follows_section_8(context):
+    """With the default options, the C encoder writes the directory that the reference encoder writes."""
+    rng = np.random.default_rng(8)
+    for shape, dtype in [((5000, 384), "int16"), ((3000, 16), "int16"), ((100_000,), "int16"), ((200, 32), "int32")]:
+        array = generate_conformance.recording(rng, shape, dtype)
+        noise = rng.integers(-(2**15), 2**15, size=shape).astype(dtype)
+        for data in (array, noise):
+            c_chunk = c_encode(context, data)
+            r_chunk = ref.encode(data)
+            c_header = ref.parse_header(c_chunk)
+            r_header = ref.parse_header(r_chunk)
+            assert c_chunk[: c_header.size] == r_chunk[: r_header.size]
+            c_entries = ref.parse_directory(c_chunk, c_header)
+            r_entries = ref.parse_directory(r_chunk, r_header)
+            assert [e.mode for e in c_entries] == [e.mode for e in r_entries]
+            assert [e.codings for e in c_entries] == [e.codings for e in r_entries]
+
+
+def test_recommended_block_rows():
+    for shape, dtype in [((100_000, 384), 2), ((100_000, 16), 2), ((100_000,), 2), ((1000, 512, 512), 2), ((50, 384), 2), ((10, 2**27), 1), ((10**6, 3), 8)]:
+        dims = (ctypes.c_uint64 * len(shape))(*shape)
+        code = int(math.log2(dtype))
+        assert LIBRARY.dz_recommended_block_rows(code, len(shape), dims) == ref.recommended_block_rows(shape, dtype)
+
+
+def test_reference_chunks_decode(context):
+    """Chunks written by the reference encoder, with any mode for each tile, are decoded by the C library."""
+    rng = np.random.default_rng(3)
+    for dtype in generate_conformance.DTYPES:
+        array = generate_conformance.extremes(rng, (257, 13), dtype)
+        chunk = ref.encode(array, block_rows=50, mode=list(rng.integers(0, 2, size=6)))
+        status, decoded = c_decode(context, chunk)
+        assert status == 0 and np.array_equal(decoded, array)
+
+
+def mutations(rng, chunk, count):
+    for _ in range(count):
+        mutated = bytearray(chunk)
+        kind = rng.integers(0, 4)
+        if kind == 0:
+            position = int(rng.integers(0, len(mutated)))
+            mutated[position] ^= 1 << int(rng.integers(0, 8))
+        elif kind == 1:
+            position = int(rng.integers(0, min(len(mutated), 120)))
+            mutated[position] = int(rng.integers(0, 256))
+        elif kind == 2:
+            mutated = mutated[: int(rng.integers(0, len(mutated)))]
+        else:
+            position = int(rng.integers(0, len(mutated)))
+            mutated[position:position] = bytes(rng.integers(0, 256, size=int(rng.integers(1, 5)), dtype=np.uint8))
+        yield bytes(mutated)
+
+
+def test_differential_with_reference(context):
+    """On corrupted chunks, the C library and the reference agree on the condition, and on the values of accepted chunks."""
+    rng = np.random.default_rng(11)
+    seeds = [e for e in MANIFEST["valid"] if (CONFORMANCE / e["chunk"]).stat().st_size < 20_000]
+    checked = 0
+    for entry in seeds:
+        chunk = (CONFORMANCE / entry["chunk"]).read_bytes()
+        for mutated in mutations(rng, chunk, 60):
+            try:
+                expected = ref.decode(mutated)
+                expected_status = 0
+            except ref.DecodeError as error:
+                expected, expected_status = None, -error.condition
+            status, decoded = c_decode(context, mutated)
+            assert status == expected_status, (entry["name"], mutated.hex())
+            if status == 0:
+                assert np.array_equal(decoded, expected)
+            checked += 1
+    assert checked > 5000

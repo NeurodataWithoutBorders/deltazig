@@ -1,0 +1,46 @@
+# Builds the deltazig library with libzstd, found with pkg-config.
+#   make            the static and shared libraries in build/
+#   make test       the conformance and differential tests (needs Python with NumPy, zstandard and pytest)
+#   make asan       the libraries built with AddressSanitizer and UndefinedBehaviorSanitizer, in build-asan/
+
+CC ?= cc
+PYTHON ?= python3
+ZSTD_CFLAGS := $(shell pkg-config --cflags libzstd)
+ZSTD_LIBS := $(shell pkg-config --libs libzstd)
+WARNINGS := -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror
+CFLAGS ?= -O3
+BUILD ?= build
+
+ifeq ($(shell uname),Darwin)
+SHARED := libdeltazig.dylib
+SHARED_FLAGS := -dynamiclib -install_name @rpath/libdeltazig.dylib
+else
+SHARED := libdeltazig.so
+SHARED_FLAGS := -shared
+endif
+
+SOURCES := src/deltazig.c
+HEADERS := include/deltazig.h src/kernels.h
+
+all: $(BUILD)/libdeltazig.a $(BUILD)/$(SHARED)
+
+$(BUILD)/deltazig.o: $(SOURCES) $(HEADERS)
+	mkdir -p $(BUILD)
+	$(CC) -std=c11 $(CFLAGS) $(WARNINGS) -fPIC -Iinclude $(ZSTD_CFLAGS) -c src/deltazig.c -o $@
+
+$(BUILD)/libdeltazig.a: $(BUILD)/deltazig.o
+	ar rcs $@ $^
+
+$(BUILD)/$(SHARED): $(BUILD)/deltazig.o
+	$(CC) $(SHARED_FLAGS) $(LDFLAGS) -o $@ $^ $(ZSTD_LIBS)
+
+test: all
+	DELTAZIG_LIBRARY=$(BUILD)/$(SHARED) $(PYTHON) -m pytest -q -p no:cacheprovider tests
+
+asan:
+	$(MAKE) BUILD=build-asan CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" LDFLAGS="-fsanitize=address,undefined"
+
+clean:
+	rm -rf build build-asan
+
+.PHONY: all test asan clean

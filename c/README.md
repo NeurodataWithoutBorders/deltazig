@@ -1,0 +1,16 @@
+# C library
+
+A C11 library that encodes and decodes chunks of format version 0.1, with libzstd. The API is in `include/deltazig.h`. The status codes −1 to −11 are the conditions of `SPEC.md` section 7, and the library builds for little-endian processors only.
+
+```sh
+make            # build/libdeltazig.a and the shared library, with libzstd found by pkg-config
+make test       # the test files, and comparisons with the reference decoder (Python with NumPy, zstandard and pytest)
+make asan       # the library built with AddressSanitizer and UndefinedBehaviorSanitizer, in build-asan/
+```
+
+The tests load the shared library with ctypes. To run them against the sanitizer build on macOS, preload the AddressSanitizer runtime:
+
+```sh
+DYLD_INSERT_LIBRARIES=$(cc -print-file-name=libclang_rt.asan_osx_dynamic.dylib) ASAN_OPTIONS=detect_leaks=0 \
+  DELTAZIG_LIBRARY=build-asan/libdeltazig.dylib python -m pytest tests
+```

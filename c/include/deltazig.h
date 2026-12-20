@@ -1,0 +1,145 @@
+/*
+ * deltazig: a chunk format for lossless compression of multichannel integer
+ * time series. This library encodes and decodes chunks of format version 0.1,
+ * as defined in SPEC.md.
+ *
+ * Values are read and written in little-endian byte order, in C order, and the
+ * buffers of values must be aligned for the element type. The library has no
+ * global state. A context holds reusable buffers, and one context is used by
+ * one thread at a time.
+ */
+#ifndef DELTAZIG_H
+#define DELTAZIG_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DZ_FORMAT_VERSION_MAJOR 0
+#define DZ_FORMAT_VERSION_MINOR 1
+#define DZ_MAX_NDIM 32
+
+/* Element types: the dtype byte of SPEC.md section 6.1. */
+#define DZ_UINT8 0x00
+#define DZ_UINT16 0x01
+#define DZ_UINT32 0x02
+#define DZ_UINT64 0x03
+#define DZ_INT8 0x10
+#define DZ_INT16 0x11
+#define DZ_INT32 0x12
+#define DZ_INT64 0x13
+
+/* Modes of SPEC.md section 5, and the trial of section 8. */
+#define DZ_MODE_DIFFERENCE 0
+#define DZ_MODE_HAAR 1
+#define DZ_MODE_TRIAL (-1)
+
+/*
+ * Status codes. The codes -1 to -11 are the conditions of SPEC.md section 7,
+ * in order: a chunk that must be rejected gives the code of the first
+ * condition that holds for it.
+ */
+typedef enum dz_status {
+    DZ_OK = 0,
+    DZ_ERROR_CHUNK_TOO_SHORT = -1,
+    DZ_ERROR_MAGIC_OR_VERSION = -2,
+    DZ_ERROR_HEADER_FIELD = -3,
+    DZ_ERROR_HEADER_TOO_SHORT = -4,
+    DZ_ERROR_SHAPE = -5,
+    DZ_ERROR_TILES = -6,
+    DZ_ERROR_DIRECTORY = -7,
+    DZ_ERROR_UNKNOWN_MODE_OR_CODING = -8,
+    DZ_ERROR_PLANE_LENGTH = -9,
+    DZ_ERROR_PAYLOAD_LENGTH = -10,
+    DZ_ERROR_ZSTD_PLANE = -11,
+    DZ_ERROR_OUTPUT_TOO_SMALL = -100,
+    DZ_ERROR_ALLOCATION = -101,
+    DZ_ERROR_ARGUMENT = -102,
+    DZ_ERROR_SIZE_LIMIT = -103,
+    DZ_ERROR_ZSTD_COMPRESS = -104
+} dz_status;
+
+/* A short description of a status code, as a static string. */
+const char *dz_status_string(int status);
+
+/* The parameters of an encoded chunk, read from its header and directory. */
+typedef struct dz_info {
+    uint8_t dtype;
+    uint8_t ndim;
+    uint32_t block_rows;
+    uint32_t group_columns;
+    uint64_t shape[DZ_MAX_NDIM];
+    uint64_t columns;      /* C, the number of elements of a row */
+    uint64_t tiles;        /* T, the number of tiles */
+    uint64_t decoded_size; /* the size of the decoded chunk in bytes */
+} dz_info;
+
+typedef struct dz_context dz_context;
+
+/* Returns NULL if memory cannot be allocated. */
+dz_context *dz_context_create(void);
+void dz_context_free(dz_context *context);
+
+/*
+ * Checks the conditions of SPEC.md section 7 on the header and the directory
+ * (conditions 1 to 10), without decoding any zstd frame, and fills info.
+ * A binding calls it to compare the type and shape with its container's
+ * before it decodes the chunk.
+ */
+int dz_inspect(const void *chunk, size_t chunk_size, dz_info *info);
+
+/*
+ * Decodes a chunk into values, of decoded_size bytes. Returns DZ_OK or a
+ * status code. Nothing is written to values before the header and the
+ * directory have been checked. info may be NULL.
+ */
+int dz_decode(dz_context *context, const void *chunk, size_t chunk_size,
+              void *values, size_t values_capacity, dz_info *info);
+
+/*
+ * Decodes rows first_row to first_row + row_count - 1 of a chunk into values,
+ * of row_count * columns elements. Only the tiles that hold those rows are
+ * decoded, and only their zstd frames are checked (SPEC.md section 7).
+ */
+int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size,
+                   uint64_t first_row, uint64_t row_count,
+                   void *values, size_t values_capacity, dz_info *info);
+
+/* The encoder's choices (SPEC.md section 8). */
+typedef struct dz_encode_options {
+    uint32_t block_rows; /* B, or 0 for the value of SPEC.md section 8 */
+    int mode;            /* DZ_MODE_DIFFERENCE, DZ_MODE_HAAR or DZ_MODE_TRIAL */
+    int zstd_level;      /* passed to libzstd; 0 is libzstd's default level */
+    int zstd_checksum;   /* nonzero to write the content checksum of each frame */
+} dz_encode_options;
+
+/* Options as SPEC.md section 8 recommends: B by its rule, the trial, zstd level 1, no checksum. */
+dz_encode_options dz_default_options(void);
+
+/* B as SPEC.md section 8 recommends, or 0 if a row has more than 2^27 elements. */
+uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *shape);
+
+/*
+ * The largest size of an encoded chunk, or 0 if the arguments are not valid or
+ * the size does not fit in size_t. block_rows 0 means the value of section 8.
+ */
+size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows);
+
+/*
+ * Encodes the values of a chunk of the given type and shape. The encoded
+ * chunk is written to chunk, and its size to *chunk_size. A chunk_capacity of
+ * dz_encoded_size_bound() is always enough. options may be NULL for the
+ * defaults.
+ */
+int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t ndim,
+              const uint64_t *shape, const dz_encode_options *options,
+              void *chunk, size_t chunk_capacity, size_t *chunk_size);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
