@@ -123,7 +123,7 @@ The plane coding is one of:
 
 - 0, **stored**: the data is the plane itself, of length R × Ct.
 - 1, **zero**: every byte of the plane is 0, and the data has length 0.
-- 2, **zstd**: the data is exactly one Zstandard frame (RFC 8878), which begins with the magic number 0xFD2FB528 (the bytes 0x28 0xB5 0x2F 0xFD) and whose decoded content is the plane, with no skippable frames and no bytes after the frame. The frame MUST declare its content size (Frame_Content_Size), which MUST equal R × Ct. Its Dictionary_ID MUST be absent or 0, and a decoder MUST decode the frame with no dictionary. Its window size MUST NOT exceed 2^27 bytes (a frame with the Single_Segment_Flag set has no window descriptor, and its window size is its Frame_Content_Size, which section 4 limits to 2^27 bytes). The frame MAY carry the content checksum, and a decoder MUST verify it if it is present. Zstandard libraries differ in how they treat a second frame, trailing bytes and frames of the versions before RFC 8878 (some ignore them, some decode them), and libzstd's one-shot decompression does not enforce a maximum window size. A decoder therefore MUST parse the frame header itself and check every condition above, before or during decompression.
+- 2, **zstd**: the data is exactly one Zstandard frame (RFC 8878), which begins with the magic number 0xFD2FB528 (the bytes 0x28 0xB5 0x2F 0xFD) and whose decoded content is the plane, with no skippable frames and no bytes after the frame. The frame MUST declare its content size (Frame_Content_Size), which MUST equal R × Ct. Its Dictionary_ID MUST be absent or 0, and a decoder MUST decode the frame with no dictionary. Its window size MUST NOT exceed 2^27 bytes (a frame with the Single_Segment_Flag set has no window descriptor, and its window size is its Frame_Content_Size, which section 4 limits to 2^27 bytes). The frame MAY carry the content checksum, and a decoder MUST verify it if it is present. Zstandard libraries differ in how they treat a second frame, trailing bytes and frames of the versions before RFC 8878 (some ignore them, some decode them), and libzstd's one-shot decompression does not enforce a maximum window size. A decoder therefore MUST parse the frame header itself and check every condition above, before or during decompression. To detect a second frame or trailing bytes, it checks that the compressed size of the first frame (for example, from ZSTD_findFrameCompressedSize) equals the length of the plane's data.
 
 The encoder MAY choose the coding and the zstd level of each plane. Splitting the values into byte planes and coding each plane separately is what gives the format its ratio: for a recording whose time differences are small, the planes of high bytes are mostly 0 and are compressed to a few bytes, while the plane of low bytes holds the noise.
 
@@ -131,17 +131,17 @@ The offset of a tile's data in the payload is the sum of the lengths of all earl
 
 ## 7. Decoding requirements
 
-Encoded chunks may come from untrusted sources. A decoder MUST reject the chunk, without reading or writing outside its buffers, if any of the following holds. A decoder that decodes only some tiles (see below) MUST still check every condition on the header and the directory, including the lengths of stored and zero planes and the sum of the plane lengths, and it MUST check the zstd conditions (the last) for the tiles that it decodes. It need not read the zstd frames of other tiles.
+Encoded chunks may come from untrusted sources. A decoder MUST reject the chunk, without reading or writing outside its buffers, if any of the following holds. The conditions are listed in the order in which a decoder can check them, and a decoder that reports which condition failed reports the first one that holds in this order. Sums and products are computed without wrapping around. A decoder that decodes only some tiles (see below) MUST still check every condition on the header and the directory, including the lengths of stored and zero planes and the sum of the plane lengths, and it MUST check the zstd conditions (the last) for the tiles that it decodes. It need not read the zstd frames of other tiles.
 
+- the chunk is shorter than 24 bytes, or, once ndim is read, shorter than the header of 24 + 8 × ndim bytes;
 - the magic does not match, or the version is not supported (section 6.1);
-- dtype is not one of the 8 valid values of section 6.1, a bit of flags or of the reserved field is set, ndim is 0 or above 32, B is 0, or G differs from C;
+- dtype is not one of the 8 valid values of section 6.1, a bit of flags or of the reserved field is set, ndim is 0 or above 32, or B is 0;
 - a dimension of the shape is 0, or the product of the shape or the decoded size in bytes exceeds 2^64 − 1;
-- the number of tiles, the size of the directory or the running sum of the plane lengths exceeds 2^64 − 1;
-- a tile has R × Ct greater than 2^27;
-- the chunk is shorter than the header and the directory;
+- G differs from C, or a tile has R × Ct greater than 2^27;
+- the size of the header and the directory exceeds 2^64 − 1, or the chunk is shorter than the header and the directory;
 - a mode or a plane coding is not known;
-- the sum of the plane lengths differs from the length of the payload (no bytes may follow the last plane);
 - a stored plane has a length other than R × Ct, or a zero plane a length other than 0;
+- the sum of the plane lengths differs from the length of the payload (no bytes may follow the last plane);
 - a zstd plane does not meet the conditions of section 6.3, its frame is invalid, it fails its checksum, or it decodes to a length other than R × Ct.
 
 A decoder MAY also reject a chunk that exceeds a limit set by its caller, such as a largest decoded size. Conformance (section 10) is tested with no such limits.
@@ -152,7 +152,7 @@ A decoder MAY decode only the tiles that overlap a requested region of the chunk
 
 These choices affect only the size and the speed, and every decoder must accept any other valid choice.
 
-- B = min(n0, 2000, max(1, floor(1,536,000 / (C × w / 8)))), so that a tile has at most 2000 rows and at most about 1.5 MB, the size of 2000 rows of 384 int16 channels. Tiles are not padded, so B need not divide n0. The value 2000 was measured on Apple silicon only and is provisional until the measurements are repeated on x86-64 processors, many of which have 1 to 2 MB of L2 cache.
+- B = min(n0, floor(2^27 / C), max(64, min(2000, floor(1,536,000 / (C × w / 8))))). For recordings of up to a few hundred channels, this gives B = min(n0, 2000), and a tile of 2000 rows of 384 int16 channels takes about 1.5 MB. For wide rows, such as the frames of an imaging movie, a tile has at least 64 rows where the limit of section 4 allows it, because the first row of each tile is stored without a time difference. Tiles are not padded, so B need not divide n0. The value 2000 was measured on Apple silicon only and is provisional until the measurements are repeated on x86-64 processors, many of which have 1 to 2 MB of L2 cache.
 - Planes are coded with zstd at level 1, as zero when all their bytes are 0, and as stored when zstd does not make them shorter. An encoded chunk is then never longer than its header and directory plus the size of the chunk, which bounds the size of the output. libzstd compresses fastest into a buffer of ZSTD_compressBound(R × Ct) bytes, slightly more than a plane, so an encoder compresses each plane into a scratch buffer of that size, or leaves that margin at the end of its output.
 - The encoder is configured in one of two ways. Either one mode is used for every tile, chosen when the dataset is created (for example, by encoding a sample of the data in each mode), or the first tile of each chunk is encoded in modes 0 and 1, and the mode that gives the shorter tile (mode 0 if both are the same length) is used for every tile of that chunk. In both ways, the bytes of an encoded chunk depend only on the chunk, the configuration and the version of the zstd library, so that chunks can be encoded in any order and in parallel. In the benchmark, a mode chosen once for each recording gave the same ratio as repeated trials on 48 of 51 recordings (DECISIONS.md).
 
@@ -160,20 +160,22 @@ These choices affect only the size and the speed, and every decoder must accept 
 
 A binding MUST reject a decoded header whose element type or shape differs from the type and the chunk shape that the container declares, before it writes any value, because the container's buffer is sized from the container's metadata.
 
-- **HDF5.** A filter with its own ID, registered with The HDF Group. The encoder's choices (B, G, the mode or the trial of section 8, and the zstd level) are stored as cd_values when the dataset is created. The filter callback receives neither the element type nor the chunk shape, so the filter's set_local callback appends them to cd_values, and its can_apply callback refuses types other than the little-endian integers of section 3. When a chunk is decoded, the parameters of the chunk are read from its header, and only the element type and the chunk shape are read from cd_values. The layout of cd_values is an open question (section 11).
+An encoded chunk holds its own parameters, so the same bytes serve as an HDF5 chunk and as a Zarr chunk. A tool that refers to the chunks of an HDF5 file from Zarr, such as kerchunk or VirtualiZarr, translates the HDF5 filter and its cd_values into a Zarr codec configuration, and for this format, the codec's name is enough.
+
+- **HDF5.** A filter with its own ID, registered with The HDF Group. The encoder's choices (B, the mode or the trial of section 8, and the zstd level) are stored as cd_values when the dataset is created. The filter callback receives neither the element type nor the chunk shape, so the filter's set_local callback appends them to cd_values, and its can_apply callback refuses types other than the little-endian integers of section 3. When a chunk is decoded, the parameters of the chunk are read from its header, and only the element type and the chunk shape are read from cd_values. The layout of cd_values is an open question (section 11).
 - **Zarr v3.** An array-to-bytes codec, with a name registered in the Zarr codec registry and a JSON schema of its configuration. Its configuration holds the encoder's choices, and a decoder reads the parameters from the encoded chunk. The codec converts an array that it receives in big-endian byte order to little-endian before it encodes it.
 - **WebAssembly.** The same C library compiled with Emscripten, with libzstd, for HDF5 readers such as h5wasm and Zarr readers such as zarrita.js.
 
 ## 10. Conformance
 
-A set of test files, in the directory `conformance/`, is to accompany this document. Each will be an encoded chunk with the array it decodes to (as a .npy file), or an encoded chunk that a decoder MUST reject. They are to cover at least:
+A set of test files, in the directory `conformance/`, is to accompany this document. Each will be an encoded chunk with the array it decodes to (as a .npy file, or, for an array too large to store, such as the tile of 2^27 elements below, as a rule that generates it), or an encoded chunk that a decoder MUST reject. They are to cover at least:
 
 - every element type, each mode, and the extreme values of each type;
 - one column, a row of 1 to 33 columns, 383, 384 and 385 columns, and a 1-dimensional and a 3-dimensional chunk;
 - a last row block shorter than B, B greater than n0, and a tile of exactly 2^27 elements;
 - each condition of the zstd plane coding (section 6.3): two frames, a skippable frame, trailing bytes, a frame of a version before RFC 8878, no declared content size, a nonzero Dictionary_ID, and a window above 2^27 bytes;
 - every plane coding, zstd frames with and without a content checksum, a stored plane that zstd could have made shorter, and a chunk with tiles in different modes;
-- each condition of section 7, as a chunk that must be rejected. Each invalid file violates exactly one condition and is labeled with it.
+- each condition of section 7, as a chunk that must be rejected. Each invalid file satisfies every condition before the one that it violates, in the order of section 7, and is labeled with that condition.
 
 A decoder conforms if it decodes every valid test file to its array and rejects every invalid one. An encoder conforms if every chunk it writes is decoded to its input by the reference decoder.
 
