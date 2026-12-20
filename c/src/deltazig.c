@@ -491,7 +491,10 @@ uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *
     uint64_t rows = by_cache > by_tile_bytes ? by_cache : by_tile_bytes;
     rows = rows > 64 ? rows : 64;
     rows = min_u64(rows, MAX_TILE_ELEMENTS / columns);
-    return (uint32_t)min_u64(rows, shape[0]);
+    rows = min_u64(rows, shape[0]);
+    /* Tiles of nearly equal length, as many as tiles of the longest length would need. */
+    uint64_t tiles = (shape[0] - 1) / rows + 1;
+    return (uint32_t)((shape[0] - 1) / tiles + 1);
 }
 
 size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows) {

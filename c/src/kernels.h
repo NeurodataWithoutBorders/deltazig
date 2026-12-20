@@ -200,6 +200,15 @@ static void DZ_FN(decode_tile)(const uint8_t *const *planes, size_t columns, int
     for (size_t n = columns; mode == 1 && n >= 2; n = n - n / 2) {
         sizes[levels++] = n;
     }
+    if (columns == 1 && first == 0) {
+        /* One column, as a running sum held in a register. */
+        DZ_UT sum = 0;
+        for (size_t r = 0; r < last; r++) {
+            sum = (DZ_UT)(sum + DZ_FN(gather)(planes, r));
+            out[r] = sum;
+        }
+        return;
+    }
     DZ_UT *y = work;
     DZ_UT *lo = work + columns;
     DZ_UT *next = lo + columns / 2 + 2;

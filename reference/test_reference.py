@@ -100,7 +100,10 @@ def test_transform_matches_scalar_statement(dtype, columns, mode):
 def test_recommended_block_rows():
     """The examples given in section 8."""
     assert ref.recommended_block_rows((100_000, 384), 2) == 2000
-    assert ref.recommended_block_rows((100_000, 16), 2) == 2048
-    assert ref.recommended_block_rows((100_000,), 2) == 32_768
-    assert ref.recommended_block_rows((1000, 512, 512), 2) == 64
+    assert ref.recommended_block_rows((2500, 384), 2) == 1250
+    assert ref.recommended_block_rows((30_175, 128), 2) == 1886
+    assert ref.recommended_block_rows((2048 * 3, 16), 2) == 2048
+    assert ref.recommended_block_rows((32_768 * 3,), 2) == 32_768
+    assert ref.recommended_block_rows((1000, 512, 512), 2) == 63
+    assert ref.recommended_block_rows((64 * 4, 512, 512), 2) == 64
     assert ref.recommended_block_rows((50, 384), 2) == 50

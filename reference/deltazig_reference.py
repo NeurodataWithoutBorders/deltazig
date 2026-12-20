@@ -440,7 +440,9 @@ def recommended_block_rows(shape, nbytes):
     row_bytes = columns * nbytes
     by_cache = min(2000, 1_536_000 // row_bytes)
     by_tile_bytes = math.ceil(65_536 / row_bytes)
-    return min(n0, MAX_TILE_ELEMENTS // columns, max(64, by_tile_bytes, by_cache))
+    longest = min(n0, MAX_TILE_ELEMENTS // columns, max(64, by_tile_bytes, by_cache))
+    tiles = math.ceil(n0 / longest)
+    return math.ceil(n0 / tiles)
 
 
 def recommended_plane_coding(plane, level=ZSTD_LEVEL, checksum=False):
