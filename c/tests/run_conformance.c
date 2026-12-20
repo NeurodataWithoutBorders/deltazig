@@ -404,6 +404,7 @@ static void check_valid(dz_context *context, const char *directory, const json *
             uint64_t first = n0 / 4;
             uint64_t count = n0 - n0 / 2;
             size_t row_bytes = decoded_size / (size_t)n0;
+            memset(values, 0xA5, decoded_size);
             status = dz_decode_rows(context, chunk, chunk_size, first, count, values, decoded_size, NULL);
             if (status != DZ_OK) {
                 fail(name, "dz_decode_rows rejected the chunk", status);
