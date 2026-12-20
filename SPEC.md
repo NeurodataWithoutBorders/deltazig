@@ -131,19 +131,19 @@ The offset of a tile's data in the payload is the sum of the lengths of all earl
 
 ## 7. Decoding requirements
 
-Encoded chunks may come from untrusted sources. A decoder MUST reject the chunk, without reading or writing outside its buffers, if any of the following holds. The conditions are listed in the order in which a decoder can check them, and a decoder that reports which condition failed reports the first one that holds in this order. Sums and products are computed without wrapping around. A decoder that decodes only some tiles (see below) MUST still check every condition on the header and the directory, including the lengths of stored and zero planes and the sum of the plane lengths, and it MUST check the zstd conditions (the last) for the tiles that it decodes. It need not read the zstd frames of other tiles.
+Encoded chunks may come from untrusted sources. A decoder MUST reject the chunk, without reading or writing outside its buffers, if any of the following conditions holds. The conditions are numbered in the order in which a decoder can check them, and a decoder that reports which condition failed reports the first one that holds in this order. Each condition is checked for every tile before the next condition is checked. Sums and products are computed without wrapping around. A decoder that decodes only some tiles (see below) MUST still check every condition on the header and the directory, including the lengths of stored and zero planes and the sum of the plane lengths, and it MUST check condition 11 for the tiles that it decodes. It need not read the zstd frames of other tiles.
 
-- the chunk is shorter than 24 bytes;
-- the magic does not match, or the version is not supported (section 6.1);
-- dtype is not one of the 8 valid values of section 6.1, a bit of flags or of the reserved field is set, ndim is 0 or above 32, or B is 0;
-- the chunk is shorter than the header of 24 + 8 × ndim bytes;
-- a dimension of the shape is 0, or the product of the shape or the decoded size in bytes exceeds 2^64 − 1;
-- G differs from C, or a tile has R × Ct greater than 2^27;
-- the size of the header and the directory exceeds 2^64 − 1, or the chunk is shorter than the header and the directory;
-- a mode or a plane coding is not known;
-- a stored plane has a length other than R × Ct, or a zero plane a length other than 0;
-- the sum of the plane lengths differs from the length of the payload (no bytes may follow the last plane);
-- a zstd plane does not meet the conditions of section 6.3, its frame is invalid, it fails its checksum, or it decodes to a length other than R × Ct.
+1. The chunk is shorter than 24 bytes.
+2. The magic does not match, or the version is not supported (section 6.1).
+3. dtype is not one of the 8 valid values of section 6.1, a bit of flags or of the reserved field is set, ndim is 0 or above 32, or B is 0.
+4. The chunk is shorter than the header of 24 + 8 × ndim bytes.
+5. A dimension of the shape is 0, or the product of the shape or the decoded size in bytes exceeds 2^64 − 1.
+6. G differs from C, or a tile has R × Ct greater than 2^27.
+7. The size of the header and the directory exceeds 2^64 − 1, or the chunk is shorter than the header and the directory.
+8. A mode or a plane coding is not known.
+9. A stored plane has a length other than R × Ct, or a zero plane a length other than 0.
+10. The sum of the plane lengths differs from the length of the payload (no bytes may follow the last plane).
+11. A zstd plane does not meet the conditions of section 6.3, its frame is invalid, it fails its checksum, or it decodes to a length other than R × Ct.
 
 A decoder MAY also reject a chunk that exceeds a limit set by its caller, such as a largest decoded size. Conformance (section 10) is tested with no such limits.
 
@@ -169,18 +169,18 @@ An encoded chunk holds its own parameters, so the same bytes serve as an HDF5 ch
 
 ## 10. Conformance
 
-A set of test files, in the directory `conformance/`, is to accompany this document. Each will be an encoded chunk with the array it decodes to (as a .npy file, or, for an array too large to store, such as the tile of 2^27 elements below, as a rule that generates it), or an encoded chunk that a decoder MUST reject. They are to cover at least:
+The directory `conformance/` holds the test files of this document, listed in `conformance/manifest.json`. Each is an encoded chunk with the array it decodes to (as a .npy file, or, for an array too large to store, such as the tile of 2^27 elements below, as a rule that generates it), or an encoded chunk that a decoder MUST reject. They cover at least:
 
 - every element type, each mode, and the extreme values of each type;
 - one column, a row of 1 to 33 columns, 383, 384 and 385 columns, and a 1-dimensional and a 3-dimensional chunk;
 - a last row block shorter than B, B greater than n0, and a tile of exactly 2^27 elements;
 - each condition of the zstd plane coding (section 6.3): two frames, a skippable frame, trailing bytes, a frame of a version before RFC 8878, no declared content size, a nonzero Dictionary_ID, and a window above 2^27 bytes;
 - every plane coding, zstd frames with and without a content checksum, a stored plane that zstd could have made shorter, and a chunk with tiles in different modes;
-- each condition of section 7, as a chunk that must be rejected. Each invalid file is labeled with the condition that it violates, and no earlier condition in the order of section 7 holds for it.
+- each condition of section 7, as a chunk that must be rejected. Each invalid file is labeled with the number of the condition that it violates, and no earlier condition holds for it.
 
 A decoder conforms if it decodes every valid test file to its array and rejects every invalid one. An encoder conforms if every chunk it writes is decoded to its input by the reference decoder.
 
-The reference decoder is to be written in Python with NumPy and the zstandard package, following this document step by step. It will be slow, and it can be checked against this document by reading it. If any two decoders disagree on a valid chunk, the decoder that contradicts this document is wrong. If neither contradicts it, this document is ambiguous and must be corrected.
+The reference decoder, `reference/deltazig_reference.py`, is written in Python with NumPy and the zstandard package, and follows this document step by step. It is slow, and it can be checked against this document by reading it. If any two decoders disagree on a valid chunk, the decoder that contradicts this document is wrong. If neither contradicts it, this document is ambiguous and must be corrected.
 
 ## 11. Open questions
 

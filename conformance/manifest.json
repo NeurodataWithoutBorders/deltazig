@@ -1,0 +1,942 @@
+{
+ "format_version": "0.1",
+ "made_with": {
+  "libzstd": "1.6.0",
+  "numpy": "2.5.5"
+ },
+ "valid": [
+  {
+   "name": "uint8_mode0",
+   "description": "uint8, mode 0, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/uint8_mode0.dzig",
+   "array": "valid/uint8_mode0.npy"
+  },
+  {
+   "name": "uint8_mode1",
+   "description": "uint8, mode 1, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/uint8_mode1.dzig",
+   "array": "valid/uint8_mode1.npy"
+  },
+  {
+   "name": "uint8_extremes_mode0",
+   "description": "uint8, mode 0, mostly the extreme values of the type",
+   "chunk": "valid/uint8_extremes_mode0.dzig",
+   "array": "valid/uint8_extremes_mode0.npy"
+  },
+  {
+   "name": "uint8_extremes_mode1",
+   "description": "uint8, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/uint8_extremes_mode1.dzig",
+   "array": "valid/uint8_extremes_mode1.npy"
+  },
+  {
+   "name": "int8_mode0",
+   "description": "int8, mode 0, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/int8_mode0.dzig",
+   "array": "valid/int8_mode0.npy"
+  },
+  {
+   "name": "int8_mode1",
+   "description": "int8, mode 1, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/int8_mode1.dzig",
+   "array": "valid/int8_mode1.npy"
+  },
+  {
+   "name": "int8_extremes_mode0",
+   "description": "int8, mode 0, mostly the extreme values of the type",
+   "chunk": "valid/int8_extremes_mode0.dzig",
+   "array": "valid/int8_extremes_mode0.npy"
+  },
+  {
+   "name": "int8_extremes_mode1",
+   "description": "int8, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/int8_extremes_mode1.dzig",
+   "array": "valid/int8_extremes_mode1.npy"
+  },
+  {
+   "name": "uint16_mode0",
+   "description": "uint16, mode 0, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/uint16_mode0.dzig",
+   "array": "valid/uint16_mode0.npy"
+  },
+  {
+   "name": "uint16_mode1",
+   "description": "uint16, mode 1, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/uint16_mode1.dzig",
+   "array": "valid/uint16_mode1.npy"
+  },
+  {
+   "name": "uint16_extremes_mode0",
+   "description": "uint16, mode 0, mostly the extreme values of the type",
+   "chunk": "valid/uint16_extremes_mode0.dzig",
+   "array": "valid/uint16_extremes_mode0.npy"
+  },
+  {
+   "name": "uint16_extremes_mode1",
+   "description": "uint16, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/uint16_extremes_mode1.dzig",
+   "array": "valid/uint16_extremes_mode1.npy"
+  },
+  {
+   "name": "int16_mode0",
+   "description": "int16, mode 0, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/int16_mode0.dzig",
+   "array": "valid/int16_mode0.npy"
+  },
+  {
+   "name": "int16_mode1",
+   "description": "int16, mode 1, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/int16_mode1.dzig",
+   "array": "valid/int16_mode1.npy"
+  },
+  {
+   "name": "int16_extremes_mode0",
+   "description": "int16, mode 0, mostly the extreme values of the type",
+   "chunk": "valid/int16_extremes_mode0.dzig",
+   "array": "valid/int16_extremes_mode0.npy"
+  },
+  {
+   "name": "int16_extremes_mode1",
+   "description": "int16, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/int16_extremes_mode1.dzig",
+   "array": "valid/int16_extremes_mode1.npy"
+  },
+  {
+   "name": "uint32_mode0",
+   "description": "uint32, mode 0, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/uint32_mode0.dzig",
+   "array": "valid/uint32_mode0.npy"
+  },
+  {
+   "name": "uint32_mode1",
+   "description": "uint32, mode 1, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/uint32_mode1.dzig",
+   "array": "valid/uint32_mode1.npy"
+  },
+  {
+   "name": "uint32_extremes_mode0",
+   "description": "uint32, mode 0, mostly the extreme values of the type",
+   "chunk": "valid/uint32_extremes_mode0.dzig",
+   "array": "valid/uint32_extremes_mode0.npy"
+  },
+  {
+   "name": "uint32_extremes_mode1",
+   "description": "uint32, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/uint32_extremes_mode1.dzig",
+   "array": "valid/uint32_extremes_mode1.npy"
+  },
+  {
+   "name": "int32_mode0",
+   "description": "int32, mode 0, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/int32_mode0.dzig",
+   "array": "valid/int32_mode0.npy"
+  },
+  {
+   "name": "int32_mode1",
+   "description": "int32, mode 1, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/int32_mode1.dzig",
+   "array": "valid/int32_mode1.npy"
+  },
+  {
+   "name": "int32_extremes_mode0",
+   "description": "int32, mode 0, mostly the extreme values of the type",
+   "chunk": "valid/int32_extremes_mode0.dzig",
+   "array": "valid/int32_extremes_mode0.npy"
+  },
+  {
+   "name": "int32_extremes_mode1",
+   "description": "int32, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/int32_extremes_mode1.dzig",
+   "array": "valid/int32_extremes_mode1.npy"
+  },
+  {
+   "name": "uint64_mode0",
+   "description": "uint64, mode 0, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/uint64_mode0.dzig",
+   "array": "valid/uint64_mode0.npy"
+  },
+  {
+   "name": "uint64_mode1",
+   "description": "uint64, mode 1, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/uint64_mode1.dzig",
+   "array": "valid/uint64_mode1.npy"
+  },
+  {
+   "name": "uint64_extremes_mode0",
+   "description": "uint64, mode 0, mostly the extreme values of the type",
+   "chunk": "valid/uint64_extremes_mode0.dzig",
+   "array": "valid/uint64_extremes_mode0.npy"
+  },
+  {
+   "name": "uint64_extremes_mode1",
+   "description": "uint64, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/uint64_extremes_mode1.dzig",
+   "array": "valid/uint64_extremes_mode1.npy"
+  },
+  {
+   "name": "int64_mode0",
+   "description": "int64, mode 0, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/int64_mode0.dzig",
+   "array": "valid/int64_mode0.npy"
+  },
+  {
+   "name": "int64_mode1",
+   "description": "int64, mode 1, 300 rows of 5 columns in tiles of 128, 128 and 44 rows",
+   "chunk": "valid/int64_mode1.dzig",
+   "array": "valid/int64_mode1.npy"
+  },
+  {
+   "name": "int64_extremes_mode0",
+   "description": "int64, mode 0, mostly the extreme values of the type",
+   "chunk": "valid/int64_extremes_mode0.dzig",
+   "array": "valid/int64_extremes_mode0.npy"
+  },
+  {
+   "name": "int64_extremes_mode1",
+   "description": "int64, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/int64_extremes_mode1.dzig",
+   "array": "valid/int64_extremes_mode1.npy"
+  },
+  {
+   "name": "int16_columns1_mode1",
+   "description": "int16, mode 1, 1 columns",
+   "chunk": "valid/int16_columns1_mode1.dzig",
+   "array": "valid/int16_columns1_mode1.npy"
+  },
+  {
+   "name": "int16_columns2_mode1",
+   "description": "int16, mode 1, 2 columns",
+   "chunk": "valid/int16_columns2_mode1.dzig",
+   "array": "valid/int16_columns2_mode1.npy"
+  },
+  {
+   "name": "int16_columns3_mode1",
+   "description": "int16, mode 1, 3 columns",
+   "chunk": "valid/int16_columns3_mode1.dzig",
+   "array": "valid/int16_columns3_mode1.npy"
+  },
+  {
+   "name": "int16_columns4_mode1",
+   "description": "int16, mode 1, 4 columns",
+   "chunk": "valid/int16_columns4_mode1.dzig",
+   "array": "valid/int16_columns4_mode1.npy"
+  },
+  {
+   "name": "int16_columns5_mode1",
+   "description": "int16, mode 1, 5 columns",
+   "chunk": "valid/int16_columns5_mode1.dzig",
+   "array": "valid/int16_columns5_mode1.npy"
+  },
+  {
+   "name": "int16_columns6_mode1",
+   "description": "int16, mode 1, 6 columns",
+   "chunk": "valid/int16_columns6_mode1.dzig",
+   "array": "valid/int16_columns6_mode1.npy"
+  },
+  {
+   "name": "int16_columns7_mode1",
+   "description": "int16, mode 1, 7 columns",
+   "chunk": "valid/int16_columns7_mode1.dzig",
+   "array": "valid/int16_columns7_mode1.npy"
+  },
+  {
+   "name": "int16_columns8_mode1",
+   "description": "int16, mode 1, 8 columns",
+   "chunk": "valid/int16_columns8_mode1.dzig",
+   "array": "valid/int16_columns8_mode1.npy"
+  },
+  {
+   "name": "int16_columns9_mode1",
+   "description": "int16, mode 1, 9 columns",
+   "chunk": "valid/int16_columns9_mode1.dzig",
+   "array": "valid/int16_columns9_mode1.npy"
+  },
+  {
+   "name": "int16_columns10_mode1",
+   "description": "int16, mode 1, 10 columns",
+   "chunk": "valid/int16_columns10_mode1.dzig",
+   "array": "valid/int16_columns10_mode1.npy"
+  },
+  {
+   "name": "int16_columns11_mode1",
+   "description": "int16, mode 1, 11 columns",
+   "chunk": "valid/int16_columns11_mode1.dzig",
+   "array": "valid/int16_columns11_mode1.npy"
+  },
+  {
+   "name": "int16_columns12_mode1",
+   "description": "int16, mode 1, 12 columns",
+   "chunk": "valid/int16_columns12_mode1.dzig",
+   "array": "valid/int16_columns12_mode1.npy"
+  },
+  {
+   "name": "int16_columns13_mode1",
+   "description": "int16, mode 1, 13 columns",
+   "chunk": "valid/int16_columns13_mode1.dzig",
+   "array": "valid/int16_columns13_mode1.npy"
+  },
+  {
+   "name": "int16_columns14_mode1",
+   "description": "int16, mode 1, 14 columns",
+   "chunk": "valid/int16_columns14_mode1.dzig",
+   "array": "valid/int16_columns14_mode1.npy"
+  },
+  {
+   "name": "int16_columns15_mode1",
+   "description": "int16, mode 1, 15 columns",
+   "chunk": "valid/int16_columns15_mode1.dzig",
+   "array": "valid/int16_columns15_mode1.npy"
+  },
+  {
+   "name": "int16_columns16_mode1",
+   "description": "int16, mode 1, 16 columns",
+   "chunk": "valid/int16_columns16_mode1.dzig",
+   "array": "valid/int16_columns16_mode1.npy"
+  },
+  {
+   "name": "int16_columns17_mode1",
+   "description": "int16, mode 1, 17 columns",
+   "chunk": "valid/int16_columns17_mode1.dzig",
+   "array": "valid/int16_columns17_mode1.npy"
+  },
+  {
+   "name": "int16_columns18_mode1",
+   "description": "int16, mode 1, 18 columns",
+   "chunk": "valid/int16_columns18_mode1.dzig",
+   "array": "valid/int16_columns18_mode1.npy"
+  },
+  {
+   "name": "int16_columns19_mode1",
+   "description": "int16, mode 1, 19 columns",
+   "chunk": "valid/int16_columns19_mode1.dzig",
+   "array": "valid/int16_columns19_mode1.npy"
+  },
+  {
+   "name": "int16_columns20_mode1",
+   "description": "int16, mode 1, 20 columns",
+   "chunk": "valid/int16_columns20_mode1.dzig",
+   "array": "valid/int16_columns20_mode1.npy"
+  },
+  {
+   "name": "int16_columns21_mode1",
+   "description": "int16, mode 1, 21 columns",
+   "chunk": "valid/int16_columns21_mode1.dzig",
+   "array": "valid/int16_columns21_mode1.npy"
+  },
+  {
+   "name": "int16_columns22_mode1",
+   "description": "int16, mode 1, 22 columns",
+   "chunk": "valid/int16_columns22_mode1.dzig",
+   "array": "valid/int16_columns22_mode1.npy"
+  },
+  {
+   "name": "int16_columns23_mode1",
+   "description": "int16, mode 1, 23 columns",
+   "chunk": "valid/int16_columns23_mode1.dzig",
+   "array": "valid/int16_columns23_mode1.npy"
+  },
+  {
+   "name": "int16_columns24_mode1",
+   "description": "int16, mode 1, 24 columns",
+   "chunk": "valid/int16_columns24_mode1.dzig",
+   "array": "valid/int16_columns24_mode1.npy"
+  },
+  {
+   "name": "int16_columns25_mode1",
+   "description": "int16, mode 1, 25 columns",
+   "chunk": "valid/int16_columns25_mode1.dzig",
+   "array": "valid/int16_columns25_mode1.npy"
+  },
+  {
+   "name": "int16_columns26_mode1",
+   "description": "int16, mode 1, 26 columns",
+   "chunk": "valid/int16_columns26_mode1.dzig",
+   "array": "valid/int16_columns26_mode1.npy"
+  },
+  {
+   "name": "int16_columns27_mode1",
+   "description": "int16, mode 1, 27 columns",
+   "chunk": "valid/int16_columns27_mode1.dzig",
+   "array": "valid/int16_columns27_mode1.npy"
+  },
+  {
+   "name": "int16_columns28_mode1",
+   "description": "int16, mode 1, 28 columns",
+   "chunk": "valid/int16_columns28_mode1.dzig",
+   "array": "valid/int16_columns28_mode1.npy"
+  },
+  {
+   "name": "int16_columns29_mode1",
+   "description": "int16, mode 1, 29 columns",
+   "chunk": "valid/int16_columns29_mode1.dzig",
+   "array": "valid/int16_columns29_mode1.npy"
+  },
+  {
+   "name": "int16_columns30_mode1",
+   "description": "int16, mode 1, 30 columns",
+   "chunk": "valid/int16_columns30_mode1.dzig",
+   "array": "valid/int16_columns30_mode1.npy"
+  },
+  {
+   "name": "int16_columns31_mode1",
+   "description": "int16, mode 1, 31 columns",
+   "chunk": "valid/int16_columns31_mode1.dzig",
+   "array": "valid/int16_columns31_mode1.npy"
+  },
+  {
+   "name": "int16_columns32_mode1",
+   "description": "int16, mode 1, 32 columns",
+   "chunk": "valid/int16_columns32_mode1.dzig",
+   "array": "valid/int16_columns32_mode1.npy"
+  },
+  {
+   "name": "int16_columns33_mode1",
+   "description": "int16, mode 1, 33 columns",
+   "chunk": "valid/int16_columns33_mode1.dzig",
+   "array": "valid/int16_columns33_mode1.npy"
+  },
+  {
+   "name": "int16_columns383_mode1",
+   "description": "int16, mode 1, 383 columns",
+   "chunk": "valid/int16_columns383_mode1.dzig",
+   "array": "valid/int16_columns383_mode1.npy"
+  },
+  {
+   "name": "int16_columns384_mode1",
+   "description": "int16, mode 1, 384 columns",
+   "chunk": "valid/int16_columns384_mode1.dzig",
+   "array": "valid/int16_columns384_mode1.npy"
+  },
+  {
+   "name": "int16_columns385_mode1",
+   "description": "int16, mode 1, 385 columns",
+   "chunk": "valid/int16_columns385_mode1.dzig",
+   "array": "valid/int16_columns385_mode1.npy"
+  },
+  {
+   "name": "int16_columns384_mode0",
+   "description": "int16, mode 0, 384 columns",
+   "chunk": "valid/int16_columns384_mode0.dzig",
+   "array": "valid/int16_columns384_mode0.npy"
+  },
+  {
+   "name": "int16_1d_mode0",
+   "description": "a 1-dimensional chunk, mode 0",
+   "chunk": "valid/int16_1d_mode0.dzig",
+   "array": "valid/int16_1d_mode0.npy"
+  },
+  {
+   "name": "int16_1d_mode1",
+   "description": "a 1-dimensional chunk, mode 1",
+   "chunk": "valid/int16_1d_mode1.dzig",
+   "array": "valid/int16_1d_mode1.npy"
+  },
+  {
+   "name": "int16_3d_mode1",
+   "description": "a 3-dimensional chunk of shape (120, 4, 6), mode 1, so a row has 24 columns",
+   "chunk": "valid/int16_3d_mode1.dzig",
+   "array": "valid/int16_3d_mode1.npy"
+  },
+  {
+   "name": "block_rows_above_n0",
+   "description": "B = 1000, greater than n0 = 50",
+   "chunk": "valid/block_rows_above_n0.dzig",
+   "array": "valid/block_rows_above_n0.npy"
+  },
+  {
+   "name": "block_rows_1",
+   "description": "B = 1, so every row is a tile and is stored without a time difference",
+   "chunk": "valid/block_rows_1.dzig",
+   "array": "valid/block_rows_1.npy"
+  },
+  {
+   "name": "one_element",
+   "description": "a chunk of one element",
+   "chunk": "valid/one_element.dzig",
+   "array": "valid/one_element.npy"
+  },
+  {
+   "name": "mixed_modes",
+   "description": "tiles in modes 0, 1 and 0",
+   "chunk": "valid/mixed_modes.dzig",
+   "array": "valid/mixed_modes.npy"
+  },
+  {
+   "name": "recommended_settings",
+   "description": "B and the mode chosen as section 8 recommends",
+   "chunk": "valid/recommended_settings.dzig",
+   "array": "valid/recommended_settings.npy"
+  },
+  {
+   "name": "zstd_and_zero_planes",
+   "description": "int32 with small differences, so planes 2 and 3 are zero planes",
+   "chunk": "valid/zstd_and_zero_planes.dzig",
+   "array": "valid/zstd_and_zero_planes.npy"
+  },
+  {
+   "name": "stored_planes",
+   "description": "every plane stored, though zstd would make most of them shorter",
+   "chunk": "valid/stored_planes.dzig",
+   "array": "valid/stored_planes.npy"
+  },
+  {
+   "name": "stored_by_recommendation",
+   "description": "uniform noise, whose planes zstd does not make shorter",
+   "chunk": "valid/stored_by_recommendation.dzig",
+   "array": "valid/stored_by_recommendation.npy"
+  },
+  {
+   "name": "zstd_checksum",
+   "description": "zstd frames with content checksums",
+   "chunk": "valid/zstd_checksum.dzig",
+   "array": "valid/zstd_checksum.npy"
+  },
+  {
+   "name": "constant",
+   "description": "a constant array, whose high planes are zero planes and whose later tiles are all zero",
+   "chunk": "valid/constant.dzig",
+   "array": "valid/constant.npy"
+  },
+  {
+   "name": "zstd_raw_single_segment",
+   "description": "zstd frames built by hand, with raw blocks and one byte of content size",
+   "chunk": "valid/zstd_raw_single_segment.dzig",
+   "array": "valid/zstd_raw_single_segment.npy"
+  },
+  {
+   "name": "zstd_raw_checksum",
+   "description": "zstd frames built by hand, with content checksums",
+   "chunk": "valid/zstd_raw_checksum.dzig",
+   "array": "valid/zstd_raw_checksum.npy"
+  },
+  {
+   "name": "zstd_raw_content_size_8_bytes",
+   "description": "zstd frames whose content size takes 8 bytes",
+   "chunk": "valid/zstd_raw_content_size_8_bytes.dzig",
+   "array": "valid/zstd_raw_content_size_8_bytes.npy"
+  },
+  {
+   "name": "zstd_raw_window_2_27",
+   "description": "zstd frames with a window descriptor of exactly 2^27 bytes",
+   "chunk": "valid/zstd_raw_window_2_27.dzig",
+   "array": "valid/zstd_raw_window_2_27.npy"
+  },
+  {
+   "name": "zstd_raw_window_2_10",
+   "description": "zstd frames with a window descriptor of 2^10 bytes",
+   "chunk": "valid/zstd_raw_window_2_10.dzig",
+   "array": "valid/zstd_raw_window_2_10.npy"
+  },
+  {
+   "name": "zstd_raw_dictionary_id_0",
+   "description": "zstd frames that carry a Dictionary_ID of 0 in 4 bytes",
+   "chunk": "valid/zstd_raw_dictionary_id_0.dzig",
+   "array": "valid/zstd_raw_dictionary_id_0.npy"
+  },
+  {
+   "name": "zstd_raw_content_size_2_bytes",
+   "description": "zstd frames whose content size takes 2 bytes, stored as the size minus 256",
+   "chunk": "valid/zstd_raw_content_size_2_bytes.dzig",
+   "array": "valid/zstd_raw_content_size_2_bytes.npy"
+  },
+  {
+   "name": "tile_2_27",
+   "description": "one tile of exactly 2^27 elements, mode 1",
+   "chunk": "valid/tile_2_27.dzig",
+   "array": {
+    "rule": "index_mod_251",
+    "dtype": "uint8",
+    "shape": [
+     1048576,
+     128
+    ]
+   }
+  }
+ ],
+ "invalid": [
+  {
+   "name": "empty",
+   "condition": 1,
+   "description": "a chunk of 0 bytes",
+   "chunk": "invalid/empty.dzig"
+  },
+  {
+   "name": "length_23",
+   "condition": 1,
+   "description": "the first 23 bytes of a valid chunk",
+   "chunk": "invalid/length_23.dzig"
+  },
+  {
+   "name": "bad_magic",
+   "condition": 2,
+   "description": "the magic is DZIH",
+   "chunk": "invalid/bad_magic.dzig"
+  },
+  {
+   "name": "version_1_0",
+   "condition": 2,
+   "description": "version 1.0",
+   "chunk": "invalid/version_1_0.dzig"
+  },
+  {
+   "name": "version_0_0",
+   "condition": 2,
+   "description": "version 0.0",
+   "chunk": "invalid/version_0_0.dzig"
+  },
+  {
+   "name": "version_0_2",
+   "condition": 2,
+   "description": "version 0.2",
+   "chunk": "invalid/version_0_2.dzig"
+  },
+  {
+   "name": "magic_short_chunk",
+   "condition": 2,
+   "description": "24 bytes with a bad magic and ndim 2, so the header is also incomplete",
+   "chunk": "invalid/magic_short_chunk.dzig"
+  },
+  {
+   "name": "dtype_0x04",
+   "condition": 3,
+   "description": "dtype 0x04",
+   "chunk": "invalid/dtype_0x04.dzig"
+  },
+  {
+   "name": "dtype_0x08",
+   "condition": 3,
+   "description": "dtype 0x08",
+   "chunk": "invalid/dtype_0x08.dzig"
+  },
+  {
+   "name": "dtype_0x20",
+   "condition": 3,
+   "description": "dtype 0x20",
+   "chunk": "invalid/dtype_0x20.dzig"
+  },
+  {
+   "name": "dtype_0x80",
+   "condition": 3,
+   "description": "dtype 0x80",
+   "chunk": "invalid/dtype_0x80.dzig"
+  },
+  {
+   "name": "dtype_0x14",
+   "condition": 3,
+   "description": "dtype 0x14",
+   "chunk": "invalid/dtype_0x14.dzig"
+  },
+  {
+   "name": "flags_set",
+   "condition": 3,
+   "description": "bit 0 of flags is set",
+   "chunk": "invalid/flags_set.dzig"
+  },
+  {
+   "name": "flags_high_bit",
+   "condition": 3,
+   "description": "bit 31 of flags is set",
+   "chunk": "invalid/flags_high_bit.dzig"
+  },
+  {
+   "name": "reserved_set",
+   "condition": 3,
+   "description": "the reserved field is 1",
+   "chunk": "invalid/reserved_set.dzig"
+  },
+  {
+   "name": "ndim_0",
+   "condition": 3,
+   "description": "ndim is 0",
+   "chunk": "invalid/ndim_0.dzig"
+  },
+  {
+   "name": "ndim_33",
+   "condition": 3,
+   "description": "ndim is 33",
+   "chunk": "invalid/ndim_33.dzig"
+  },
+  {
+   "name": "block_rows_0",
+   "condition": 3,
+   "description": "B is 0",
+   "chunk": "invalid/block_rows_0.dzig"
+  },
+  {
+   "name": "block_rows_0_short",
+   "condition": 3,
+   "description": "B is 0 in a chunk of 24 bytes, so the header is also incomplete",
+   "chunk": "invalid/block_rows_0_short.dzig"
+  },
+  {
+   "name": "header_24_ndim_2",
+   "condition": 4,
+   "description": "24 bytes with ndim 2",
+   "chunk": "invalid/header_24_ndim_2.dzig"
+  },
+  {
+   "name": "header_truncated",
+   "condition": 4,
+   "description": "a header of ndim 2 cut to 39 bytes",
+   "chunk": "invalid/header_truncated.dzig"
+  },
+  {
+   "name": "dimension_0",
+   "condition": 5,
+   "description": "the shape is (300, 0)",
+   "chunk": "invalid/dimension_0.dzig"
+  },
+  {
+   "name": "dimension_0_first",
+   "condition": 5,
+   "description": "the shape is (0, 16)",
+   "chunk": "invalid/dimension_0_first.dzig"
+  },
+  {
+   "name": "elements_2_64",
+   "condition": 5,
+   "description": "the shape is (2^32, 2^32), of 2^64 elements",
+   "chunk": "invalid/elements_2_64.dzig"
+  },
+  {
+   "name": "decoded_size_2_64",
+   "condition": 5,
+   "description": "int32 of shape (2^62,), whose decoded size is 2^64 bytes",
+   "chunk": "invalid/decoded_size_2_64.dzig"
+  },
+  {
+   "name": "group_columns_above_c",
+   "condition": 6,
+   "description": "G = 17 with C = 16",
+   "chunk": "invalid/group_columns_above_c.dzig"
+  },
+  {
+   "name": "group_columns_below_c",
+   "condition": 6,
+   "description": "G = 8 with C = 16",
+   "chunk": "invalid/group_columns_below_c.dzig"
+  },
+  {
+   "name": "group_columns_0",
+   "condition": 6,
+   "description": "G = 0",
+   "chunk": "invalid/group_columns_0.dzig"
+  },
+  {
+   "name": "tile_2_27_plus_1_rows",
+   "condition": 6,
+   "description": "shape (2^27 + 1,) and B = 2^27 + 1",
+   "chunk": "invalid/tile_2_27_plus_1_rows.dzig"
+  },
+  {
+   "name": "tile_2_27_plus_2_columns",
+   "condition": 6,
+   "description": "shape (2, 2^26 + 1) and B = 2, a tile of 2^27 + 2 elements",
+   "chunk": "invalid/tile_2_27_plus_2_columns.dzig"
+  },
+  {
+   "name": "row_above_2_27",
+   "condition": 6,
+   "description": "a row of 2^27 + 1 elements",
+   "chunk": "invalid/row_above_2_27.dzig"
+  },
+  {
+   "name": "directory_truncated",
+   "condition": 7,
+   "description": "a chunk cut in the middle of its directory",
+   "chunk": "invalid/directory_truncated.dzig"
+  },
+  {
+   "name": "directory_missing",
+   "condition": 7,
+   "description": "a chunk that ends after its header",
+   "chunk": "invalid/directory_missing.dzig"
+  },
+  {
+   "name": "directory_size_2_64",
+   "condition": 7,
+   "description": "uint8 of shape (2^61,) with B = 1, whose directory takes 6 x 2^61 bytes",
+   "chunk": "invalid/directory_size_2_64.dzig"
+  },
+  {
+   "name": "mode_2",
+   "condition": 8,
+   "description": "tile 1 has mode 2, which is reserved",
+   "chunk": "invalid/mode_2.dzig"
+  },
+  {
+   "name": "mode_255",
+   "condition": 8,
+   "description": "tile 2 has mode 255",
+   "chunk": "invalid/mode_255.dzig"
+  },
+  {
+   "name": "coding_3",
+   "condition": 8,
+   "description": "plane 1 of tile 0 has coding 3",
+   "chunk": "invalid/coding_3.dzig"
+  },
+  {
+   "name": "coding_unknown_after_bad_length",
+   "condition": 8,
+   "description": "plane 1 of tile 2 has coding 9, and tile 0 has a stored plane of the wrong length, which condition 8 precedes",
+   "chunk": "invalid/coding_unknown_after_bad_length.dzig"
+  },
+  {
+   "name": "stored_length_wrong",
+   "condition": 9,
+   "description": "plane 0 of tile 0 is labeled stored, with the length of its zstd frame",
+   "chunk": "invalid/stored_length_wrong.dzig"
+  },
+  {
+   "name": "zero_plane_length_1",
+   "condition": 9,
+   "description": "plane 3 of tile 0 is a zero plane of length 1, and the payload has 1 more byte",
+   "chunk": "invalid/zero_plane_length_1.dzig"
+  },
+  {
+   "name": "stored_length_short",
+   "condition": 9,
+   "description": "stored plane 0 of tile 2 has length R x Ct - 1, and the payload is 1 byte shorter",
+   "chunk": "invalid/stored_length_short.dzig"
+  },
+  {
+   "name": "payload_extra_byte",
+   "condition": 10,
+   "description": "one byte after the last plane",
+   "chunk": "invalid/payload_extra_byte.dzig"
+  },
+  {
+   "name": "payload_short",
+   "condition": 10,
+   "description": "the last byte of the payload is missing",
+   "chunk": "invalid/payload_short.dzig"
+  },
+  {
+   "name": "payload_empty",
+   "condition": 10,
+   "description": "the payload is missing",
+   "chunk": "invalid/payload_empty.dzig"
+  },
+  {
+   "name": "zstd_empty",
+   "condition": 11,
+   "description": "a zstd plane of length 0",
+   "chunk": "invalid/zstd_empty.dzig"
+  },
+  {
+   "name": "zstd_not_a_frame",
+   "condition": 11,
+   "description": "a zstd plane that holds the plane itself",
+   "chunk": "invalid/zstd_not_a_frame.dzig"
+  },
+  {
+   "name": "zstd_two_frames",
+   "condition": 11,
+   "description": "two zstd frames, each of the whole plane",
+   "chunk": "invalid/zstd_two_frames.dzig"
+  },
+  {
+   "name": "zstd_skippable_after",
+   "condition": 11,
+   "description": "a frame followed by a skippable frame",
+   "chunk": "invalid/zstd_skippable_after.dzig"
+  },
+  {
+   "name": "zstd_skippable_before",
+   "condition": 11,
+   "description": "a skippable frame followed by a frame",
+   "chunk": "invalid/zstd_skippable_before.dzig"
+  },
+  {
+   "name": "zstd_trailing_byte",
+   "condition": 11,
+   "description": "a frame followed by one byte",
+   "chunk": "invalid/zstd_trailing_byte.dzig"
+  },
+  {
+   "name": "zstd_legacy_v07",
+   "condition": 11,
+   "description": "a frame of zstd version 0.7, which libzstd with legacy support decodes",
+   "chunk": "invalid/zstd_legacy_v07.dzig"
+  },
+  {
+   "name": "zstd_no_content_size",
+   "condition": 11,
+   "description": "a frame that does not declare its content size",
+   "chunk": "invalid/zstd_no_content_size.dzig"
+  },
+  {
+   "name": "zstd_content_size_wrong",
+   "condition": 11,
+   "description": "a frame that declares and holds 31 bytes for a plane of 30",
+   "chunk": "invalid/zstd_content_size_wrong.dzig"
+  },
+  {
+   "name": "zstd_content_size_short",
+   "condition": 11,
+   "description": "a frame that declares 30 bytes and holds 29",
+   "chunk": "invalid/zstd_content_size_short.dzig"
+  },
+  {
+   "name": "zstd_dictionary_id_1",
+   "condition": 11,
+   "description": "a frame with Dictionary_ID 1",
+   "chunk": "invalid/zstd_dictionary_id_1.dzig"
+  },
+  {
+   "name": "zstd_dictionary_id_high",
+   "condition": 11,
+   "description": "a frame with Dictionary_ID 2^31 in 4 bytes",
+   "chunk": "invalid/zstd_dictionary_id_high.dzig"
+  },
+  {
+   "name": "zstd_window_2_28",
+   "condition": 11,
+   "description": "a frame with a window of 2^28 bytes",
+   "chunk": "invalid/zstd_window_2_28.dzig"
+  },
+  {
+   "name": "zstd_window_above_2_27",
+   "condition": 11,
+   "description": "a frame with a window of 2^27 + 2^24 bytes",
+   "chunk": "invalid/zstd_window_above_2_27.dzig"
+  },
+  {
+   "name": "zstd_reserved_bit",
+   "condition": 11,
+   "description": "a frame whose reserved bit is set",
+   "chunk": "invalid/zstd_reserved_bit.dzig"
+  },
+  {
+   "name": "zstd_bad_checksum",
+   "condition": 11,
+   "description": "a frame whose content checksum does not match",
+   "chunk": "invalid/zstd_bad_checksum.dzig"
+  },
+  {
+   "name": "zstd_truncated",
+   "condition": 11,
+   "description": "a frame without its last byte",
+   "chunk": "invalid/zstd_truncated.dzig"
+  },
+  {
+   "name": "zstd_reserved_block_type",
+   "condition": 11,
+   "description": "a frame with a block of the reserved type 3",
+   "chunk": "invalid/zstd_reserved_block_type.dzig"
+  },
+  {
+   "name": "zstd_last_tile",
+   "condition": 11,
+   "description": "tiles of 5 rows, with a zstd plane of length 0 in plane 1 of the last tile only",
+   "chunk": "invalid/zstd_last_tile.dzig"
+  },
+  {
+   "name": "zstd_treeless_first_block",
+   "condition": 11,
+   "description": "a frame whose first block has Treeless literals, with no earlier Huffman table",
+   "chunk": "invalid/zstd_treeless_first_block.dzig"
+  }
+ ]
+}

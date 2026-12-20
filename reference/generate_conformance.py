@@ -1,0 +1,411 @@
+"""Write the test files of SPEC.md section 10 to conformance/.
+
+Usage: python generate_conformance.py [output directory]
+
+The valid files are written with the reference encoder. The invalid files are
+valid files with bytes changed, or zstd frames built by hand, so that each one
+violates exactly the condition of SPEC.md section 7 that it is labeled with,
+and no earlier condition. The output depends on the version of libzstd, so the
+files in conformance/ are the test files, and this script records how they
+were made.
+"""
+
+import json
+import math
+import pathlib
+import struct
+import sys
+
+import numpy as np
+import zstandard
+
+import deltazig_reference as ref
+
+SEED = 20261220
+DTYPES = ["uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "int64"]
+LARGE_TILE_SHAPE = (2**20, 128)
+
+
+def recording(rng, shape, dtype, step=40):
+    """A random walk shared by all columns plus a random walk of each column, like a recording."""
+    rows = shape[0]
+    columns = math.prod(shape[1:])
+    common = np.cumsum(rng.integers(-step, step + 1, size=(rows, 1)), axis=0)
+    own = np.cumsum(rng.integers(-step // 4, step // 4 + 1, size=(rows, columns)), axis=0)
+    offsets = rng.integers(-1000, 1000, size=(1, columns))
+    return (common + own + offsets).astype(np.dtype(dtype)).reshape(shape)
+
+
+def extremes(rng, shape, dtype):
+    """Values that are mostly the extremes of the type, so that differences overflow."""
+    info = np.iinfo(dtype)
+    special = np.array([info.min, info.max, 0, 1, info.min + 1, info.max - 1], dtype=object)
+    if info.min < 0:
+        special = np.append(special, -1)
+    picks = rng.integers(0, len(special), size=shape)
+    values = special[picks]
+    uniform = rng.integers(info.min, info.max, size=shape, dtype=dtype, endpoint=True)
+    use_uniform = rng.random(shape) < 0.2
+    return np.where(use_uniform, uniform, values.astype(dtype)).astype(dtype)
+
+
+def large_tile_array():
+    """The array of the largest tile: x.flat[k] = k mod 251, as uint8."""
+    k = np.arange(math.prod(LARGE_TILE_SHAPE), dtype=np.uint64)
+    return (k % 251).astype(np.uint8).reshape(LARGE_TILE_SHAPE)
+
+
+# zstd frames built by hand (RFC 8878, section 3.1.1), with raw blocks.
+
+
+def zstd_frame(
+    content,
+    *,
+    single_segment=True,
+    window_descriptor=None,
+    dictionary_id=b"",
+    content_size=None,
+    content_size_bytes=None,
+    checksum=False,
+    reserved_bit=False,
+):
+    if content_size is None:
+        content_size = len(content)
+    if content_size_bytes is None:
+        content_size_bytes = 1 if single_segment and content_size < 256 else 4
+    size_flag = {0: 0, 1: 0, 2: 1, 4: 2, 8: 3}[content_size_bytes]
+    if content_size_bytes == 1:
+        assert single_segment
+    did_flag = {0: 0, 1: 1, 2: 2, 4: 3}[len(dictionary_id)]
+    descriptor = (size_flag << 6) | (single_segment << 5) | (reserved_bit << 3) | (checksum << 2) | did_flag
+    frame = struct.pack("<I", ref.ZSTD_MAGIC) + bytes([descriptor])
+    if not single_segment:
+        frame += bytes([window_descriptor])
+    frame += dictionary_id
+    stored_size = content_size - 256 if content_size_bytes == 2 else content_size
+    frame += stored_size.to_bytes(content_size_bytes, "little") if content_size_bytes else b""
+    block_max = 2**17
+    pieces = [content[i : i + block_max] for i in range(0, len(content), block_max)] or [b""]
+    for index, piece in enumerate(pieces):
+        last = index == len(pieces) - 1
+        frame += (last | (0 << 1) | (len(piece) << 3)).to_bytes(3, "little") + piece
+    if checksum:
+        frame += content_checksum(content)
+    return frame
+
+
+def content_checksum(content):
+    """The 4 bytes of the content checksum of a frame, taken from a frame made by libzstd."""
+    return zstandard.ZstdCompressor(write_checksum=True).compress(content)[-4:]
+
+
+def legacy_v07_frame(content):
+    """A frame of zstd version 0.7, before RFC 8878, which libzstd with legacy support decodes."""
+    assert len(content) < 256
+    n = len(content)
+    frame = bytes([0x27, 0xB5, 0x2F, 0xFD, 0x20, n])
+    frame += bytes([(1 << 6) | ((n >> 16) & 7), (n >> 8) & 255, n & 255]) + content
+    return frame + bytes([0xC0, 0, 0])
+
+
+def skippable_frame(payload=b"skip"):
+    return struct.pack("<II", 0x184D2A50, len(payload)) + payload
+
+
+class Writer:
+    def __init__(self, root):
+        self.root = pathlib.Path(root)
+        (self.root / "valid").mkdir(parents=True, exist_ok=True)
+        (self.root / "invalid").mkdir(parents=True, exist_ok=True)
+        self.valid = []
+        self.invalid = []
+        self.names = set()
+
+    def _claim(self, name):
+        assert name not in self.names, name
+        self.names.add(name)
+
+    def add_valid(self, name, description, array, chunk, rule=None):
+        self._claim(name)
+        decoded = ref.decode(chunk)
+        assert decoded.dtype == array.dtype.newbyteorder("<") and np.array_equal(decoded, array), name
+        (self.root / "valid" / f"{name}.dzig").write_bytes(chunk)
+        entry = {"name": name, "description": description, "chunk": f"valid/{name}.dzig"}
+        if rule is None:
+            np.save(self.root / "valid" / f"{name}.npy", array.astype(array.dtype.newbyteorder("<")))
+            entry["array"] = f"valid/{name}.npy"
+        else:
+            entry["array"] = rule
+        self.valid.append(entry)
+
+    def add_invalid(self, name, condition, description, chunk):
+        self._claim(name)
+        try:
+            ref.decode(chunk)
+        except ref.DecodeError as error:
+            assert error.condition == condition, (name, str(error))
+        else:
+            raise AssertionError(f"{name} was decoded")
+        (self.root / "invalid" / f"{name}.dzig").write_bytes(chunk)
+        self.invalid.append(
+            {"name": name, "condition": condition, "description": description, "chunk": f"invalid/{name}.dzig"}
+        )
+
+    def write_manifest(self):
+        manifest = {
+            "format_version": f"{ref.VERSION_MAJOR}.{ref.VERSION_MINOR}",
+            "made_with": {"libzstd": ".".join(map(str, zstandard.ZSTD_VERSION)), "numpy": np.__version__},
+            "valid": self.valid,
+            "invalid": self.invalid,
+        }
+        text = json.dumps(manifest, indent=1) + "\n"
+        (self.root / "manifest.json").write_text(text)
+
+
+def coder_with(overrides, checksum=False):
+    """A plane coder that codes plane number p (counting over all tiles) with overrides[p](plane)."""
+    count = [0]
+
+    def code_plane(plane):
+        p = count[0]
+        count[0] += 1
+        if p in overrides:
+            return overrides[p](plane)
+        return ref.recommended_plane_coding(plane, checksum=checksum)
+
+    return code_plane
+
+
+def patch(chunk, offset, fmt, value):
+    chunk = bytearray(chunk)
+    struct.pack_into(fmt, chunk, offset, value)
+    return bytes(chunk)
+
+
+def header_only(dtype_code, shape, block_rows, group_columns, *, magic=ref.MAGIC, version=(0, 1), flags=0, reserved=0, ndim=None):
+    ndim = len(shape) if ndim is None else ndim
+    chunk = magic + bytes([version[0], version[1], dtype_code, ndim])
+    chunk += struct.pack("<4I", flags, block_rows, group_columns, reserved)
+    return chunk + struct.pack(f"<{len(shape)}Q", *shape)
+
+
+def valid_files(w, rng):
+    for dtype in DTYPES:
+        array = recording(rng, (300, 5), dtype)
+        for mode in ref.MODES:
+            chunk = ref.encode(array, block_rows=128, mode=mode)
+            w.add_valid(f"{dtype}_mode{mode}", f"{dtype}, mode {mode}, 300 rows of 5 columns in tiles of 128, 128 and 44 rows", array, chunk)
+        array = extremes(rng, (200, 7), dtype)
+        for mode in ref.MODES:
+            chunk = ref.encode(array, block_rows=64, mode=mode)
+            w.add_valid(f"{dtype}_extremes_mode{mode}", f"{dtype}, mode {mode}, mostly the extreme values of the type", array, chunk)
+
+    for columns in list(range(1, 34)) + [383, 384, 385]:
+        array = recording(rng, (150, columns), "int16")
+        chunk = ref.encode(array, block_rows=100, mode=1)
+        w.add_valid(f"int16_columns{columns}_mode1", f"int16, mode 1, {columns} columns", array, chunk)
+    array = recording(rng, (150, 384), "int16")
+    w.add_valid("int16_columns384_mode0", "int16, mode 0, 384 columns", array, ref.encode(array, block_rows=100, mode=0))
+
+    array = recording(rng, (1000,), "int16")
+    for mode in ref.MODES:
+        w.add_valid(f"int16_1d_mode{mode}", f"a 1-dimensional chunk, mode {mode}", array, ref.encode(array, block_rows=300, mode=mode))
+    array = recording(rng, (120, 4, 6), "int16")
+    w.add_valid("int16_3d_mode1", "a 3-dimensional chunk of shape (120, 4, 6), mode 1, so a row has 24 columns", array, ref.encode(array, block_rows=50, mode=1))
+
+    array = recording(rng, (50, 8), "int16")
+    w.add_valid("block_rows_above_n0", "B = 1000, greater than n0 = 50", array, ref.encode(array, block_rows=1000, mode=1))
+    w.add_valid("block_rows_1", "B = 1, so every row is a tile and is stored without a time difference", array, ref.encode(array, block_rows=1, mode=1))
+    w.add_valid("one_element", "a chunk of one element", np.array([-12345], dtype="int16"), ref.encode(np.array([-12345], dtype="int16")))
+
+    array = recording(rng, (300, 16), "int16")
+    w.add_valid("mixed_modes", "tiles in modes 0, 1 and 0", array, ref.encode(array, block_rows=100, mode=[0, 1, 0]))
+    w.add_valid("recommended_settings", "B and the mode chosen as section 8 recommends", array, ref.encode(array))
+
+    array = recording(rng, (300, 16), "int32", step=8)
+    chunk = ref.encode(array, block_rows=100, mode=1)
+    entry = ref.parse_directory(chunk, ref.parse_header(chunk))[0]
+    assert entry.codings == [ref.CODING_ZSTD, ref.CODING_ZSTD, ref.CODING_ZERO, ref.CODING_ZERO], entry.codings
+    w.add_valid("zstd_and_zero_planes", "int32 with small differences, so planes 2 and 3 are zero planes", array, chunk)
+
+    array = recording(rng, (300, 16), "int16")
+    stored = coder_with({p: (lambda plane: (ref.CODING_STORED, plane)) for p in range(6)})
+    w.add_valid("stored_planes", "every plane stored, though zstd would make most of them shorter", array, ref.encode(array, block_rows=100, mode=1, code_plane=stored))
+    noise = rng.integers(-(2**15), 2**15, size=(300, 16), dtype="int16")
+    chunk = ref.encode(noise, block_rows=100, mode=0)
+    entry = ref.parse_directory(chunk, ref.parse_header(chunk))[0]
+    assert ref.CODING_STORED in entry.codings, entry.codings
+    w.add_valid("stored_by_recommendation", "uniform noise, whose planes zstd does not make shorter", noise, chunk)
+    w.add_valid("zstd_checksum", "zstd frames with content checksums", array, ref.encode(array, block_rows=100, mode=1, code_plane=coder_with({}, checksum=True)))
+    constant = np.full((300, 16), 7, dtype="int16")
+    w.add_valid("constant", "a constant array, whose high planes are zero planes and whose later tiles are all zero", constant, ref.encode(constant, block_rows=100, mode=1))
+
+    small = recording(rng, (10, 3), "int16")  # planes of 30 bytes
+    frames = {
+        "zstd_raw_single_segment": dict(),
+        "zstd_raw_checksum": dict(checksum=True),
+        "zstd_raw_content_size_8_bytes": dict(content_size_bytes=8),
+        "zstd_raw_window_2_27": dict(single_segment=False, window_descriptor=17 << 3),
+        "zstd_raw_window_2_10": dict(single_segment=False, window_descriptor=0),
+        "zstd_raw_dictionary_id_0": dict(dictionary_id=b"\x00\x00\x00\x00"),
+    }
+    descriptions = {
+        "zstd_raw_single_segment": "zstd frames built by hand, with raw blocks and one byte of content size",
+        "zstd_raw_checksum": "zstd frames built by hand, with content checksums",
+        "zstd_raw_content_size_8_bytes": "zstd frames whose content size takes 8 bytes",
+        "zstd_raw_window_2_27": "zstd frames with a window descriptor of exactly 2^27 bytes",
+        "zstd_raw_window_2_10": "zstd frames with a window descriptor of 2^10 bytes",
+        "zstd_raw_dictionary_id_0": "zstd frames that carry a Dictionary_ID of 0 in 4 bytes",
+    }
+    for name, options in frames.items():
+        coder = lambda plane, options=options: (ref.CODING_ZSTD, zstd_frame(plane, **options))
+        chunk = ref.encode(small, block_rows=10, mode=1, code_plane=coder)
+        w.add_valid(name, descriptions[name], small, chunk)
+    two_byte = recording(rng, (100, 4), "int16")  # planes of 400 bytes
+    coder = lambda plane: (ref.CODING_ZSTD, zstd_frame(plane, content_size_bytes=2))
+    w.add_valid("zstd_raw_content_size_2_bytes", "zstd frames whose content size takes 2 bytes, stored as the size minus 256", two_byte, ref.encode(two_byte, block_rows=100, mode=0, code_plane=coder))
+
+    large = large_tile_array()
+    rule = {"rule": "index_mod_251", "dtype": "uint8", "shape": list(LARGE_TILE_SHAPE)}
+    chunk = ref.encode(large, block_rows=LARGE_TILE_SHAPE[0], mode=1)
+    w.add_valid("tile_2_27", "one tile of exactly 2^27 elements, mode 1", large, chunk, rule=rule)
+
+
+def invalid_files(w, rng):
+    array = recording(rng, (300, 16), "int16")
+    base = ref.encode(array, block_rows=100, mode=1)
+    header = ref.parse_header(base)
+    entries = ref.parse_directory(base, header)
+    entry_size = 1 + 5 * 2
+    directory_end = header.size + 3 * entry_size
+
+    # Condition 1.
+    w.add_invalid("empty", 1, "a chunk of 0 bytes", b"")
+    w.add_invalid("length_23", 1, "the first 23 bytes of a valid chunk", base[:23])
+
+    # Condition 2.
+    w.add_invalid("bad_magic", 2, "the magic is DZIH", b"DZIH" + base[4:])
+    w.add_invalid("version_1_0", 2, "version 1.0", base[:4] + bytes([1, 0]) + base[6:])
+    w.add_invalid("version_0_0", 2, "version 0.0", base[:4] + bytes([0, 0]) + base[6:])
+    w.add_invalid("version_0_2", 2, "version 0.2", base[:4] + bytes([0, 2]) + base[6:])
+    w.add_invalid("magic_short_chunk", 2, "24 bytes with a bad magic and ndim 2, so the header is also incomplete", b"XXXX" + base[4:24])
+
+    # Condition 3.
+    for code in (0x04, 0x08, 0x20, 0x80, 0x14):
+        w.add_invalid(f"dtype_0x{code:02x}", 3, f"dtype 0x{code:02x}", base[:6] + bytes([code]) + base[7:])
+    w.add_invalid("flags_set", 3, "bit 0 of flags is set", patch(base, 8, "<I", 1))
+    w.add_invalid("flags_high_bit", 3, "bit 31 of flags is set", patch(base, 8, "<I", 2**31))
+    w.add_invalid("reserved_set", 3, "the reserved field is 1", patch(base, 20, "<I", 1))
+    w.add_invalid("ndim_0", 3, "ndim is 0", base[:7] + bytes([0]) + base[8:])
+    w.add_invalid("ndim_33", 3, "ndim is 33", header_only(0x11, (10,) + (1,) * 32, 10, 1))
+    w.add_invalid("block_rows_0", 3, "B is 0", patch(base, 12, "<I", 0))
+    w.add_invalid("block_rows_0_short", 3, "B is 0 in a chunk of 24 bytes, so the header is also incomplete", patch(base[:24], 12, "<I", 0))
+
+    # Condition 4.
+    w.add_invalid("header_24_ndim_2", 4, "24 bytes with ndim 2", base[:24])
+    w.add_invalid("header_truncated", 4, "a header of ndim 2 cut to 39 bytes", base[:39])
+
+    # Condition 5.
+    w.add_invalid("dimension_0", 5, "the shape is (300, 0)", header_only(0x11, (300, 0), 100, 0))
+    w.add_invalid("dimension_0_first", 5, "the shape is (0, 16)", header_only(0x11, (0, 16), 100, 16))
+    w.add_invalid("elements_2_64", 5, "the shape is (2^32, 2^32), of 2^64 elements", header_only(0x00, (2**32, 2**32), 1, 1))
+    w.add_invalid("decoded_size_2_64", 5, "int32 of shape (2^62,), whose decoded size is 2^64 bytes", header_only(0x12, (2**62,), 1, 1))
+
+    # Condition 6.
+    w.add_invalid("group_columns_above_c", 6, "G = 17 with C = 16", patch(base, 16, "<I", 17))
+    w.add_invalid("group_columns_below_c", 6, "G = 8 with C = 16", patch(base, 16, "<I", 8))
+    w.add_invalid("group_columns_0", 6, "G = 0", patch(base, 16, "<I", 0))
+    w.add_invalid("tile_2_27_plus_1_rows", 6, "shape (2^27 + 1,) and B = 2^27 + 1", header_only(0x00, (2**27 + 1,), 2**27 + 1, 1))
+    w.add_invalid("tile_2_27_plus_2_columns", 6, "shape (2, 2^26 + 1) and B = 2, a tile of 2^27 + 2 elements", header_only(0x00, (2, 2**26 + 1), 2, 2**26 + 1))
+    w.add_invalid("row_above_2_27", 6, "a row of 2^27 + 1 elements", header_only(0x00, (1, 2**27 + 1), 1, 2**27 + 1))
+
+    # Condition 7.
+    w.add_invalid("directory_truncated", 7, "a chunk cut in the middle of its directory", base[: header.size + entry_size + 3])
+    w.add_invalid("directory_missing", 7, "a chunk that ends after its header", base[: header.size])
+    w.add_invalid("directory_size_2_64", 7, "uint8 of shape (2^61,) with B = 1, whose directory takes 6 x 2^61 bytes", header_only(0x00, (2**61,), 1, 1))
+
+    # Condition 8. The directory entry of tile t starts at header.size + t * entry_size.
+    def entry_offset(t, plane=None):
+        start = header.size + t * entry_size
+        return start if plane is None else start + 1 + 5 * plane
+
+    w.add_invalid("mode_2", 8, "tile 1 has mode 2, which is reserved", patch(base, entry_offset(1), "<B", 2))
+    w.add_invalid("mode_255", 8, "tile 2 has mode 255", patch(base, entry_offset(2), "<B", 255))
+    w.add_invalid("coding_3", 8, "plane 1 of tile 0 has coding 3", patch(base, entry_offset(0, 1), "<B", 3))
+    later = patch(base, entry_offset(0, 0), "<B", ref.CODING_STORED)  # tile 0 now breaks condition 9
+    w.add_invalid("coding_unknown_after_bad_length", 8, "plane 1 of tile 2 has coding 9, and tile 0 has a stored plane of the wrong length, which condition 8 precedes", patch(later, entry_offset(2, 1), "<B", 9))
+
+    # Condition 9.
+    w.add_invalid("stored_length_wrong", 9, "plane 0 of tile 0 is labeled stored, with the length of its zstd frame", later)
+    zero_plane = recording(rng, (300, 16), "int32", step=8)
+    zero_chunk = ref.encode(zero_plane, block_rows=100, mode=1)
+    zero_header = ref.parse_header(zero_chunk)
+    zero_entry = zero_header.size + 1 + 5 * 3
+    extended = zero_chunk + b"\x00"
+    w.add_invalid("zero_plane_length_1", 9, "plane 3 of tile 0 is a zero plane of length 1, and the payload has 1 more byte", patch(extended, zero_entry + 1, "<I", 1))
+    stored_coder = coder_with({p: (lambda plane: (ref.CODING_STORED, plane)) for p in range(6)})
+    stored = ref.encode(array, block_rows=100, mode=1, code_plane=stored_coder)
+    w.add_invalid("stored_length_short", 9, "stored plane 0 of tile 2 has length R x Ct - 1, and the payload is 1 byte shorter", patch(stored[:-1], entry_offset(2, 0) + 1, "<I", 1599))
+
+    # Condition 10.
+    w.add_invalid("payload_extra_byte", 10, "one byte after the last plane", base + b"\x00")
+    w.add_invalid("payload_short", 10, "the last byte of the payload is missing", base[:-1])
+    w.add_invalid("payload_empty", 10, "the payload is missing", base[:directory_end])
+
+    # Condition 11. Plane 1 of tile 0 is replaced by other data, and its length in the directory is set to match.
+    small = recording(rng, (10, 3), "int16")  # planes of 30 bytes
+
+    def bad_plane(name, description, make_data, plane_number=1, tile_rows=10):
+        coder = coder_with({plane_number: lambda plane: (ref.CODING_ZSTD, make_data(plane))})
+        w.add_invalid(name, 11, description, ref.encode(small, block_rows=tile_rows, mode=1, code_plane=coder))
+
+    level1 = lambda plane, **kw: zstandard.ZstdCompressor(level=1, **kw).compress(plane)
+    bad_plane("zstd_empty", "a zstd plane of length 0", lambda plane: b"")
+    bad_plane("zstd_not_a_frame", "a zstd plane that holds the plane itself", lambda plane: plane)
+    bad_plane("zstd_two_frames", "two zstd frames, each of the whole plane", lambda plane: level1(plane) + level1(plane))
+    bad_plane("zstd_skippable_after", "a frame followed by a skippable frame", lambda plane: level1(plane) + skippable_frame())
+    bad_plane("zstd_skippable_before", "a skippable frame followed by a frame", lambda plane: skippable_frame() + level1(plane))
+    bad_plane("zstd_trailing_byte", "a frame followed by one byte", lambda plane: level1(plane) + b"\x00")
+    bad_plane("zstd_legacy_v07", "a frame of zstd version 0.7, which libzstd with legacy support decodes", legacy_v07_frame)
+    bad_plane("zstd_no_content_size", "a frame that does not declare its content size", lambda plane: level1(plane, write_content_size=False))
+    bad_plane("zstd_content_size_wrong", "a frame that declares and holds 31 bytes for a plane of 30", lambda plane: zstd_frame(plane + b"\x00"))
+    bad_plane("zstd_content_size_short", "a frame that declares 30 bytes and holds 29", lambda plane: zstd_frame(plane[:29], content_size=30))
+    bad_plane("zstd_dictionary_id_1", "a frame with Dictionary_ID 1", lambda plane: zstd_frame(plane, dictionary_id=b"\x01"))
+    bad_plane("zstd_dictionary_id_high", "a frame with Dictionary_ID 2^31 in 4 bytes", lambda plane: zstd_frame(plane, dictionary_id=struct.pack("<I", 2**31)))
+    bad_plane("zstd_window_2_28", "a frame with a window of 2^28 bytes", lambda plane: zstd_frame(plane, single_segment=False, window_descriptor=18 << 3))
+    bad_plane("zstd_window_above_2_27", "a frame with a window of 2^27 + 2^24 bytes", lambda plane: zstd_frame(plane, single_segment=False, window_descriptor=(17 << 3) | 1))
+    bad_plane("zstd_reserved_bit", "a frame whose reserved bit is set", lambda plane: zstd_frame(plane, reserved_bit=True))
+    bad_plane("zstd_bad_checksum", "a frame whose content checksum does not match", lambda plane: zstd_frame(plane, checksum=True)[:-1] + bytes([zstd_frame(plane, checksum=True)[-1] ^ 1]))
+    bad_plane("zstd_truncated", "a frame without its last byte", lambda plane: zstd_frame(plane)[:-1])
+    bad_plane("zstd_reserved_block_type", "a frame with a block of the reserved type 3", lambda plane: zstd_frame(plane)[:6] + bytes([zstd_frame(plane)[6] | 0b110]) + zstd_frame(plane)[7:])
+    bad_plane("zstd_last_tile", "tiles of 5 rows, with a zstd plane of length 0 in plane 1 of the last tile only", lambda plane: b"", plane_number=3, tile_rows=5)
+
+    noisy = recording(rng, (1000, 16), "int16", step=8)
+    good = zstandard.ZstdCompressor(level=1).compress(byte_plane_of(noisy))
+    assert len(good) < 16000
+    # The first block's literals are relabeled as Treeless, which RFC 8878 (section
+    # 3.1.1.3.1.1) allows only after a block that defined a Huffman table.
+    corrupt = bytearray(good)
+    block = zstandard.frame_header_size(good)
+    assert (corrupt[block] >> 1) & 0b11 == 2 and corrupt[block + 3] & 0b11 == 2
+    corrupt[block + 3] |= 0b11
+    coder = coder_with({0: lambda plane: (ref.CODING_ZSTD, bytes(corrupt))})
+    w.add_invalid("zstd_treeless_first_block", 11, "a frame whose first block has Treeless literals, with no earlier Huffman table", ref.encode(noisy, block_rows=1000, mode=0, code_plane=coder))
+
+
+def byte_plane_of(array):
+    return ref.byte_planes(ref.transform_tile(array.view(np.uint16), 0))[0]
+
+
+def main():
+    root = sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent.parent / "conformance"
+    rng = np.random.default_rng(SEED)
+    w = Writer(root)
+    valid_files(w, rng)
+    invalid_files(w, rng)
+    w.write_manifest()
+    print(f"{len(w.valid)} valid and {len(w.invalid)} invalid files in {root}")
+
+
+if __name__ == "__main__":
+    main()

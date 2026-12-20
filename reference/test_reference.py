@@ -1,0 +1,106 @@
+"""Tests of the reference decoder against the test files and against SPEC.md."""
+
+import json
+import math
+import pathlib
+
+import numpy as np
+import pytest
+
+import deltazig_reference as ref
+import generate_conformance
+
+CONFORMANCE = pathlib.Path(__file__).resolve().parent.parent / "conformance"
+MANIFEST = json.loads((CONFORMANCE / "manifest.json").read_text())
+
+
+def expected_array(entry):
+    if isinstance(entry["array"], str):
+        return np.load(CONFORMANCE / entry["array"])
+    rule = entry["array"]
+    assert rule["rule"] == "index_mod_251"
+    k = np.arange(math.prod(rule["shape"]), dtype=np.uint64)
+    return (k % 251).astype(rule["dtype"]).reshape(rule["shape"])
+
+
+@pytest.mark.parametrize("entry", MANIFEST["valid"], ids=lambda e: e["name"])
+def test_valid_file(entry):
+    decoded = ref.decode((CONFORMANCE / entry["chunk"]).read_bytes())
+    expected = expected_array(entry)
+    assert decoded.dtype == expected.dtype
+    assert decoded.shape == expected.shape
+    assert np.array_equal(decoded, expected)
+
+
+@pytest.mark.parametrize("entry", MANIFEST["invalid"], ids=lambda e: e["name"])
+def test_invalid_file(entry):
+    with pytest.raises(ref.DecodeError) as error:
+        ref.decode((CONFORMANCE / entry["chunk"]).read_bytes())
+    assert error.value.condition == entry["condition"]
+
+
+# A second statement of section 5, written from the text of SPEC.md one value at
+# a time with Python integers, to check the vectorized transform of the
+# reference against.
+
+
+def to_signed(v, w):
+    return v - (1 << w) if v >> (w - 1) else v
+
+
+def asr(v, s, w):
+    return (to_signed(v, w) >> s) % (1 << w)
+
+
+def scalar_haar_row(a, w):
+    a = list(a)
+    mask = (1 << w) - 1
+    n = len(a)
+    while n >= 2:
+        m = n // 2
+        new = a[:]
+        for j in range(m):
+            e, o = a[2 * j], a[2 * j + 1]
+            h = (o - e) & mask
+            l = (e + asr(h, 1, w)) & mask
+            new[j] = l
+            new[n - m + j] = h
+        if n % 2:
+            new[m] = a[n - 1]
+        a = new
+        n = m + n % 2
+    return a
+
+
+def scalar_transform(x, mode, w):
+    mask = (1 << w) - 1
+    rows, columns = len(x), len(x[0])
+    out = []
+    for r in range(rows):
+        d = [(x[r][i] - (x[r - 1][i] if r > 0 else 0)) & mask for i in range(columns)]
+        y = scalar_haar_row(d, w) if mode == 1 else d
+        out.append([((v << 1) & mask) ^ asr(v, w - 1, w) for v in y])
+    return out
+
+
+@pytest.mark.parametrize("dtype", generate_conformance.DTYPES)
+@pytest.mark.parametrize("columns", [1, 2, 3, 5, 6, 7, 8, 13, 33])
+@pytest.mark.parametrize("mode", ref.MODES)
+def test_transform_matches_scalar_statement(dtype, columns, mode):
+    rng = np.random.default_rng(columns * 100 + mode)
+    x = generate_conformance.extremes(rng, (6, columns), dtype)
+    w = 8 * x.dtype.itemsize
+    unsigned = x.view(ref.unsigned_of_width(x.dtype.itemsize))
+    vectorized = ref.transform_tile(unsigned, mode)
+    scalar = scalar_transform([[int(v) for v in row] for row in unsigned], mode, w)
+    assert [[int(v) for v in row] for row in vectorized] == scalar
+    assert np.array_equal(ref.inverse_transform_tile(vectorized, mode), unsigned)
+
+
+def test_recommended_block_rows():
+    """The examples given in section 8."""
+    assert ref.recommended_block_rows((100_000, 384), 2) == 2000
+    assert ref.recommended_block_rows((100_000, 16), 2) == 2048
+    assert ref.recommended_block_rows((100_000,), 2) == 32_768
+    assert ref.recommended_block_rows((1000, 512, 512), 2) == 64
+    assert ref.recommended_block_rows((50, 384), 2) == 50
