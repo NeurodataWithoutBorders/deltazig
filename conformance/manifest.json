@@ -567,6 +567,12 @@
    "chunk": "invalid/length_23.dzig"
   },
   {
+   "name": "length_23_bad_magic",
+   "condition": 1,
+   "description": "the first 23 bytes of a valid chunk with the magic DZIH, which condition 2 also rejects",
+   "chunk": "invalid/length_23_bad_magic.dzig"
+  },
+  {
    "name": "bad_magic",
    "condition": 2,
    "description": "the magic is DZIH",
@@ -595,6 +601,12 @@
    "condition": 2,
    "description": "24 bytes with a bad magic and ndim 2, so the header is also incomplete",
    "chunk": "invalid/magic_short_chunk.dzig"
+  },
+  {
+   "name": "bad_magic_and_dtype",
+   "condition": 2,
+   "description": "the magic is DZIH and dtype is 0x04, which condition 3 also rejects",
+   "chunk": "invalid/bad_magic_and_dtype.dzig"
   },
   {
    "name": "dtype_0x04",
@@ -799,6 +811,12 @@
    "condition": 9,
    "description": "stored plane 0 of tile 2 has length R x Ct - 1, and the payload is 1 byte shorter",
    "chunk": "invalid/stored_length_short.dzig"
+  },
+  {
+   "name": "stored_length_short_payload_unchanged",
+   "condition": 9,
+   "description": "stored plane 0 of tile 2 has length R x Ct - 1 and the payload is unchanged, so the plane lengths also do not add up to the payload (condition 10)",
+   "chunk": "invalid/stored_length_short_payload_unchanged.dzig"
   },
   {
    "name": "payload_extra_byte",

@@ -282,6 +282,7 @@ def invalid_files(w, rng):
     # Condition 1.
     w.add_invalid("empty", 1, "a chunk of 0 bytes", b"")
     w.add_invalid("length_23", 1, "the first 23 bytes of a valid chunk", base[:23])
+    w.add_invalid("length_23_bad_magic", 1, "the first 23 bytes of a valid chunk with the magic DZIH, which condition 2 also rejects", b"DZIH" + base[4:23])
 
     # Condition 2.
     w.add_invalid("bad_magic", 2, "the magic is DZIH", b"DZIH" + base[4:])
@@ -289,6 +290,7 @@ def invalid_files(w, rng):
     w.add_invalid("version_0_0", 2, "version 0.0", base[:4] + bytes([0, 0]) + base[6:])
     w.add_invalid("version_0_2", 2, "version 0.2", base[:4] + bytes([0, 2]) + base[6:])
     w.add_invalid("magic_short_chunk", 2, "24 bytes with a bad magic and ndim 2, so the header is also incomplete", b"XXXX" + base[4:24])
+    w.add_invalid("bad_magic_and_dtype", 2, "the magic is DZIH and dtype is 0x04, which condition 3 also rejects", b"DZIH" + base[4:6] + bytes([0x04]) + base[7:])
 
     # Condition 3.
     for code in (0x04, 0x08, 0x20, 0x80, 0x14):
@@ -346,6 +348,7 @@ def invalid_files(w, rng):
     stored_coder = coder_with({p: (lambda plane: (ref.CODING_STORED, plane)) for p in range(6)})
     stored = ref.encode(array, block_rows=100, mode=1, code_plane=stored_coder)
     w.add_invalid("stored_length_short", 9, "stored plane 0 of tile 2 has length R x Ct - 1, and the payload is 1 byte shorter", patch(stored[:-1], entry_offset(2, 0) + 1, "<I", 1599))
+    w.add_invalid("stored_length_short_payload_unchanged", 9, "stored plane 0 of tile 2 has length R x Ct - 1 and the payload is unchanged, so the plane lengths also do not add up to the payload (condition 10)", patch(stored, entry_offset(2, 0) + 1, "<I", 1599))
 
     # Condition 10.
     w.add_invalid("payload_extra_byte", 10, "one byte after the last plane", base + b"\x00")
