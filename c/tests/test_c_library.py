@@ -238,13 +238,36 @@ def mutations(rng, chunk, count):
         yield bytes(mutated)
 
 
+def zstd_frames(chunk):
+    """The zstd frames of a chunk that the reference accepts, in the order of the directory."""
+    header = ref.parse_header(chunk)
+    frames = []
+    for entry in ref.parse_directory(chunk, header):
+        offset = entry.offset
+        for coding, length in zip(entry.codings, entry.lengths):
+            if coding == ref.CODING_ZSTD:
+                frames.append(chunk[offset : offset + length])
+            offset += length
+    return frames
+
+
 def test_differential_with_reference(context):
-    """On corrupted chunks, the C library and the reference agree on the condition, and on the values of accepted chunks."""
+    """
+    On corrupted chunks, the C library and the reference agree on conditions 1 to 10. Where
+    the zstd frames are those of the original chunk, they also agree on condition 11 and on
+    the decoded values. Where a frame was corrupted, the outcome depends on libzstd, which
+    the C library and the zstandard package may take from different versions: libzstd 1.5.5
+    and 1.6.0 each accept some corrupted frames that the other rejects, and decode some to
+    different bytes without reporting an error.
+    """
     rng = np.random.default_rng(11)
     seeds = [e for e in MANIFEST["valid"] if (CONFORMANCE / e["chunk"]).stat().st_size < 20_000]
     checked = 0
+    compared = 0
+    frames_corrupted = 0
     for entry in seeds:
         chunk = (CONFORMANCE / entry["chunk"]).read_bytes()
+        frames = zstd_frames(chunk)
         for mutated in mutations(rng, chunk, 60):
             try:
                 expected = ref.decode(mutated)
@@ -252,8 +275,15 @@ def test_differential_with_reference(context):
             except ref.DecodeError as error:
                 expected, expected_status = None, -error.condition
             status, decoded = c_decode(context, mutated)
-            assert status == expected_status, (entry["name"], mutated.hex())
-            if status == 0:
-                assert np.array_equal(decoded, expected)
+            if expected_status in (0, -11) and zstd_frames(mutated) != frames:
+                assert status in (0, -11), (entry["name"], mutated.hex())
+                frames_corrupted += 1
+            else:
+                assert status == expected_status, (entry["name"], mutated.hex())
+                if status == 0:
+                    assert np.array_equal(decoded, expected)
+                    compared += 1
             checked += 1
     assert checked > 5000
+    assert compared > 150
+    assert frames_corrupted > 500
