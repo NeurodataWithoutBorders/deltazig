@@ -32,6 +32,6 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 ## The name deltazig (December 19, 2026)
 
-**Chosen.** deltazig, for the same two steps, and the Blosc2 filter deltazz was renamed blosc2-deltazig, so that its name shows that it applies the transform of this format inside Blosc2. On December 19, 2026, deltazig was not taken on PyPI, npm, crates.io or conda-forge.
+**Chosen.** deltazig, for the same two steps. On December 19, 2026, deltazig was not taken on PyPI, npm, crates.io or conda-forge.
 
-**Rejected.** diffzig (previous entry), because it is hard to say. Keeping deltazz for the filter beside deltazig, because the two names differ by two letters and would be confused.
+**Rejected.** diffzig (previous entry), because it is hard to say.
