@@ -40,7 +40,7 @@ CONDITIONS = {
     3: "dtype, flags, the reserved field, ndim or block_rows is invalid",
     4: "the chunk is shorter than the header",
     5: "a dimension is 0, or the number of elements or the decoded size exceeds 2^64 - 1",
-    6: "group_columns differs from C, or a tile has more than 2^27 elements",
+    6: "group_columns is 0 or greater than C, or a tile has more than 2^27 elements",
     7: "the header and the directory exceed 2^64 - 1 bytes, or the chunk is shorter than them",
     8: "a mode or a plane coding is not known",
     9: "a stored plane has a length other than R x Ct, or a zero plane a length other than 0",
