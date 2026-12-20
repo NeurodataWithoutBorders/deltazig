@@ -2,11 +2,22 @@
 
 These rules apply to people and to coding agents. Code can be written and benchmarked quickly, so the same work may be done twice, which costs little. What costs a lot is two implementations that disagree about the format. The rules below keep the format in one place.
 
+## Maintainers and conduct
+
+- The maintainers are Ryan Ly ([@rly](https://github.com/rly)) and Ben Dichter ([@bendichter](https://github.com/bendichter)).
+- A pull request that changes `SPEC.md` is merged after a maintainer other than its author has approved it. GitHub requests that review from the maintainers listed in `.github/CODEOWNERS`.
+- Everyone who takes part follows the [code of conduct](.github/CODE_OF_CONDUCT.md).
+
 ## The specification is the contract
 
 - `SPEC.md` is authoritative. If code and the specification disagree, the code is wrong, or the specification is ambiguous and must be corrected first.
-- Any change to the format (the header, the tile directory, a mode, a plane coding, a rule for rejecting input) is made as a pull request to `SPEC.md`, approved by the maintainers, before or together with the code that implements it. A change to code alone must not change the bytes that are written or accepted.
-- The format stays at version 0.x until the maintainers agree to release 1.0. Until then, no deltazig data may be written to public archives.
+- Any change to the format (the header, the tile directory, a mode, a plane coding, a rule for rejecting input) is made as a pull request to `SPEC.md`, approved by a maintainer other than its author, before or together with the code that implements it. A change to code alone must not change the bytes that are written or accepted.
+- The format stays at version 0.x, and no deltazig data may be written to public archives, until the maintainers agree to release 1.0. Version 1.0 is released only when all of the following hold:
+  - two decoders written separately from `SPEC.md`, the reference decoder and the C library, decode every valid test file and reject every invalid one;
+  - the decoder of the C library has been fuzzed under AddressSanitizer, and every failure found has been fixed;
+  - the HDF5 filter ID is registered with The HDF Group, and the codec name is registered in the Zarr codec registry;
+  - the measurements in `DECISIONS.md` have been rerun by someone other than their author, on an x86-64 processor as well as on Apple silicon;
+  - every open question in section 11 of `SPEC.md` has been answered or deferred to a later version.
 
 ## Test files decide what is correct
 

@@ -6,7 +6,8 @@ deltazig is a lossless compression format for multichannel integer time series, 
 
 - [SPEC.md](SPEC.md) defines the format.
 - [DECISIONS.md](DECISIONS.md) records the design decisions and the measurements behind them.
-- [AGENTS.md](AGENTS.md) holds the rules for contributors, people and coding agents alike.
+- [AGENTS.md](AGENTS.md) holds the rules for contributors, people and coding agents alike, and names the maintainers.
+- [The code of conduct](.github/CODE_OF_CONDUCT.md) applies to everyone who takes part.
 
 ## Planned implementations
 
