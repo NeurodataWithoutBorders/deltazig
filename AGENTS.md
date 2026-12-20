@@ -5,7 +5,7 @@ These rules apply to people and to coding agents. Code can be written and benchm
 ## Maintainers and conduct
 
 - The maintainers are Ryan Ly ([@rly](https://github.com/rly)) and Ben Dichter ([@bendichter](https://github.com/bendichter)).
-- A pull request that changes `SPEC.md` is merged after a maintainer other than its author has approved it. GitHub requests that review from the maintainers listed in `.github/CODEOWNERS`.
+- A pull request that changes `SPEC.md` or the test files in `conformance/` is merged after a maintainer other than its author has approved it. GitHub requests that review from the maintainers listed in `.github/CODEOWNERS`.
 - Everyone who takes part follows the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
 ## The specification is the contract
@@ -21,11 +21,12 @@ These rules apply to people and to coding agents. Code can be written and benchm
   - the layouts of the HDF5 cd_values and of the Zarr codec's configuration are fixed;
   - every other open question in section 11 of `SPEC.md` has been answered or deferred to a later version.
 
-## Test files decide what is correct
+## Test files check what is correct
 
 - An implementation is correct if it decodes every valid test file to its array and rejects every invalid one (`SPEC.md`, section 10). Run the test files before saying that a change is done.
-- The reference decoder (Python and NumPy) follows `SPEC.md` step by step, so that it can be checked against the specification by reading it, and the data stay readable if the fast library is no longer maintained. If any two decoders disagree on a valid file, the specification decides which one is wrong. If it does not decide, it is ambiguous and must be corrected first.
-- Two implementations written independently from the specification are welcome, because where they disagree, one of them has a bug or the specification has a gap.
+- If a test file and `SPEC.md` disagree, the test file is wrong and is corrected.
+- The reference decoder (Python and NumPy) is to follow `SPEC.md` step by step, so that it can be checked against the specification by reading it, and the data stay readable if the fast library is no longer maintained. If any two decoders disagree on a valid file, the one that contradicts the specification is wrong. If neither does, the specification is ambiguous and must be corrected first.
+- Two implementations written independently from the specification are welcome, because where they disagree, one of them has a bug or the specification has a gap. The second of two decoders is written on a branch, or in another repository, that holds only `SPEC.md` and the test files, so that neither its author nor a coding agent reads the first decoder's code. A disagreement found by fuzzing inside the decoding of a zstd block is a bug in one of the zstd libraries, and is reported to it.
 
 ## Explore freely, decide in writing
 

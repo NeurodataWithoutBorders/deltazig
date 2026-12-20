@@ -1,2 +1,3 @@
-# A maintainer other than the author reviews every change to the format.
+# A maintainer other than the author reviews every change to the format and to the test files.
 /SPEC.md @rly @bendichter
+/conformance/ @rly @bendichter
