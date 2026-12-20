@@ -173,7 +173,7 @@ These choices affect only the size and the speed, and every decoder must accept 
 
 - **HDF5.** A filter with its own ID, registered with The HDF Group. The filter needs no client data (cd_values), because the encoded chunk holds its parameters. The encoder's choices (B, G, the candidate modes and the zstd level) are passed as cd_values when the dataset is created.
 - **Zarr v3.** An array-to-bytes codec, with a name registered in the Zarr codec registry. Its configuration holds the encoder's choices, and a decoder reads the parameters from the encoded chunk.
-- **WebAssembly.** The same C or C++ library compiled with Emscripten, for HDF5 readers such as h5wasm and Zarr readers such as zarrita.js.
+- **WebAssembly.** The same C library compiled with Emscripten, for HDF5 readers such as h5wasm and Zarr readers such as zarrita.js.
 
 ## 10. Conformance
 

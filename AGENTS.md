@@ -22,5 +22,5 @@ These rules apply to people and to coding agents. Code can be written and benchm
 
 ## Coordination
 
-- Each part of the project (the specification, the C/C++ library, the reference decoder, the HDF5 filter, the Zarr codec, the WebAssembly build) has one owner, who merges changes to it.
+- Each part of the project (the specification, the C library, the reference decoder, the HDF5 filter, the Zarr codec, the WebAssembly build) has one owner, who merges changes to it.
 - Before starting work that will take more than about an hour, open or claim a GitHub issue for it.
