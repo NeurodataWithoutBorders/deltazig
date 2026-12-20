@@ -270,8 +270,27 @@ def valid_files(w, rng):
     chunk = ref.encode(large, block_rows=LARGE_TILE_SHAPE[0], mode=1)
     w.add_valid("tile_2_27", "one tile of exactly 2^27 elements, mode 1", large, chunk, rule=rule)
 
+    column_group_files(w, np.random.default_rng(2027))
+
+
+def column_group_files(w, rng):
+    """Chunks of several column groups (section 4)."""
+    array = recording(rng, (300, 16), "int16")
+    for mode in ref.MODES:
+        w.add_valid(f"groups_8_of_16_mode{mode}", f"G = 8 of C = 16, mode {mode}, so each row block has two tiles", array, ref.encode(array, block_rows=128, mode=mode, group_columns=8))
+    array = recording(rng, (300, 13), "int16")
+    w.add_valid("groups_5_of_13_mode1", "G = 5 of C = 13, mode 1, so the last column group has 3 columns", array, ref.encode(array, block_rows=100, mode=1, group_columns=5))
+    w.add_valid("groups_1_of_13", "G = 1, so every tile holds one column", array, ref.encode(array, block_rows=100, mode=0, group_columns=1))
+    w.add_valid("groups_12_of_13_mixed_modes", "G = 12 of C = 13, with modes 1, 0, 0, 1, 1 and 0 in tile order", array, ref.encode(array, block_rows=100, mode=[1, 0, 0, 1, 1, 0], group_columns=12))
+    array = recording(rng, (120, 4, 6), "int16")
+    w.add_valid("groups_5_of_3d", "a chunk of shape (120, 4, 6) with G = 5, so column groups cross the second dimension", array, ref.encode(array, block_rows=50, mode=1, group_columns=5))
+    for dtype in DTYPES:
+        array = extremes(rng, (90, 7), dtype)
+        w.add_valid(f"{dtype}_groups_3_of_7", f"{dtype}, G = 3 of C = 7, mode 1, mostly the extreme values of the type", array, ref.encode(array, block_rows=40, mode=1, group_columns=3))
+
 
 def invalid_files(w, rng):
+    rng_groups = np.random.default_rng(2028)
     array = recording(rng, (300, 16), "int16")
     base = ref.encode(array, block_rows=100, mode=1)
     header = ref.parse_header(base)
@@ -313,7 +332,6 @@ def invalid_files(w, rng):
 
     # Condition 6.
     w.add_invalid("group_columns_above_c", 6, "G = 17 with C = 16", patch(base, 16, "<I", 17))
-    w.add_invalid("group_columns_below_c", 6, "G = 8 with C = 16", patch(base, 16, "<I", 8))
     w.add_invalid("group_columns_0", 6, "G = 0", patch(base, 16, "<I", 0))
     w.add_invalid("tile_2_27_plus_1_rows", 6, "shape (2^27 + 1,) and B = 2^27 + 1", header_only(0x00, (2**27 + 1,), 2**27 + 1, 1))
     w.add_invalid("tile_2_27_plus_2_columns", 6, "shape (2, 2^26 + 1) and B = 2, a tile of 2^27 + 2 elements", header_only(0x00, (2, 2**26 + 1), 2, 2**26 + 1))
@@ -346,6 +364,11 @@ def invalid_files(w, rng):
     stored_coder = coder_with({p: (lambda plane: (ref.CODING_STORED, plane)) for p in range(6)})
     stored = ref.encode(array, block_rows=100, mode=1, code_plane=stored_coder)
     w.add_invalid("stored_length_short", 9, "stored plane 0 of tile 2 has length R x Ct - 1, and the payload is 1 byte shorter", patch(stored[:-1], entry_offset(2, 0) + 1, "<I", 1599))
+    groups = recording(rng_groups, (100, 13), "int16")
+    grouped = ref.encode(groups, block_rows=100, mode=0, group_columns=5, code_plane=coder_with({p: (lambda plane: (ref.CODING_STORED, plane)) for p in range(6)}))
+    grouped_header = ref.parse_header(grouped)
+    last_group_length = grouped_header.size + 2 * entry_size + 2
+    w.add_invalid("stored_length_of_g_in_last_group", 9, "G = 5 of C = 13: stored plane 0 of the last tile, of 3 columns, has the length of a tile of 5 columns, and the payload is 200 bytes longer", patch(grouped + bytes(200), last_group_length, "<I", 500))
 
     # Condition 10.
     w.add_invalid("payload_extra_byte", 10, "one byte after the last plane", base + b"\x00")

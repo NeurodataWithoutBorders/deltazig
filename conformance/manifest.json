@@ -551,6 +551,90 @@
      128
     ]
    }
+  },
+  {
+   "name": "groups_8_of_16_mode0",
+   "description": "G = 8 of C = 16, mode 0, so each row block has two tiles",
+   "chunk": "valid/groups_8_of_16_mode0.dzig",
+   "array": "valid/groups_8_of_16_mode0.npy"
+  },
+  {
+   "name": "groups_8_of_16_mode1",
+   "description": "G = 8 of C = 16, mode 1, so each row block has two tiles",
+   "chunk": "valid/groups_8_of_16_mode1.dzig",
+   "array": "valid/groups_8_of_16_mode1.npy"
+  },
+  {
+   "name": "groups_5_of_13_mode1",
+   "description": "G = 5 of C = 13, mode 1, so the last column group has 3 columns",
+   "chunk": "valid/groups_5_of_13_mode1.dzig",
+   "array": "valid/groups_5_of_13_mode1.npy"
+  },
+  {
+   "name": "groups_1_of_13",
+   "description": "G = 1, so every tile holds one column",
+   "chunk": "valid/groups_1_of_13.dzig",
+   "array": "valid/groups_1_of_13.npy"
+  },
+  {
+   "name": "groups_12_of_13_mixed_modes",
+   "description": "G = 12 of C = 13, with modes 1, 0, 0, 1, 1 and 0 in tile order",
+   "chunk": "valid/groups_12_of_13_mixed_modes.dzig",
+   "array": "valid/groups_12_of_13_mixed_modes.npy"
+  },
+  {
+   "name": "groups_5_of_3d",
+   "description": "a chunk of shape (120, 4, 6) with G = 5, so column groups cross the second dimension",
+   "chunk": "valid/groups_5_of_3d.dzig",
+   "array": "valid/groups_5_of_3d.npy"
+  },
+  {
+   "name": "uint8_groups_3_of_7",
+   "description": "uint8, G = 3 of C = 7, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/uint8_groups_3_of_7.dzig",
+   "array": "valid/uint8_groups_3_of_7.npy"
+  },
+  {
+   "name": "int8_groups_3_of_7",
+   "description": "int8, G = 3 of C = 7, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/int8_groups_3_of_7.dzig",
+   "array": "valid/int8_groups_3_of_7.npy"
+  },
+  {
+   "name": "uint16_groups_3_of_7",
+   "description": "uint16, G = 3 of C = 7, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/uint16_groups_3_of_7.dzig",
+   "array": "valid/uint16_groups_3_of_7.npy"
+  },
+  {
+   "name": "int16_groups_3_of_7",
+   "description": "int16, G = 3 of C = 7, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/int16_groups_3_of_7.dzig",
+   "array": "valid/int16_groups_3_of_7.npy"
+  },
+  {
+   "name": "uint32_groups_3_of_7",
+   "description": "uint32, G = 3 of C = 7, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/uint32_groups_3_of_7.dzig",
+   "array": "valid/uint32_groups_3_of_7.npy"
+  },
+  {
+   "name": "int32_groups_3_of_7",
+   "description": "int32, G = 3 of C = 7, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/int32_groups_3_of_7.dzig",
+   "array": "valid/int32_groups_3_of_7.npy"
+  },
+  {
+   "name": "uint64_groups_3_of_7",
+   "description": "uint64, G = 3 of C = 7, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/uint64_groups_3_of_7.dzig",
+   "array": "valid/uint64_groups_3_of_7.npy"
+  },
+  {
+   "name": "int64_groups_3_of_7",
+   "description": "int64, G = 3 of C = 7, mode 1, mostly the extreme values of the type",
+   "chunk": "valid/int64_groups_3_of_7.dzig",
+   "array": "valid/int64_groups_3_of_7.npy"
   }
  ],
  "invalid": [
@@ -711,12 +795,6 @@
    "chunk": "invalid/group_columns_above_c.dzig"
   },
   {
-   "name": "group_columns_below_c",
-   "condition": 6,
-   "description": "G = 8 with C = 16",
-   "chunk": "invalid/group_columns_below_c.dzig"
-  },
-  {
    "name": "group_columns_0",
    "condition": 6,
    "description": "G = 0",
@@ -799,6 +877,12 @@
    "condition": 9,
    "description": "stored plane 0 of tile 2 has length R x Ct - 1, and the payload is 1 byte shorter",
    "chunk": "invalid/stored_length_short.dzig"
+  },
+  {
+   "name": "stored_length_of_g_in_last_group",
+   "condition": 9,
+   "description": "G = 5 of C = 13: stored plane 0 of the last tile, of 3 columns, has the length of a tile of 5 columns, and the payload is 200 bytes longer",
+   "chunk": "invalid/stored_length_of_g_in_last_group.dzig"
   },
   {
    "name": "payload_extra_byte",

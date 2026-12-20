@@ -107,3 +107,7 @@ def test_recommended_block_rows():
     assert ref.recommended_block_rows((1000, 512, 512), 2) == 63
     assert ref.recommended_block_rows((64 * 4, 512, 512), 2) == 64
     assert ref.recommended_block_rows((50, 384), 2) == 50
+    assert ref.recommended_block_rows((30_000, 384), 2, 1) == 30_000
+    assert ref.recommended_block_rows((100_000, 384), 2, 1) == 25_000
+    assert ref.recommended_block_rows((30_000, 384), 2, 16) == 2000
+    assert ref.recommended_block_rows((30_000, 384), 2, 64) == 2000

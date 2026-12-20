@@ -1,7 +1,7 @@
 /*
  * deltazig: a chunk format for lossless compression of multichannel integer
  * time series. This library encodes and decodes chunks of format version 0.1,
- * as defined in SPEC.md.
+ * as defined in SPEC.md, including chunks of several column groups.
  *
  * Values are read and written in little-endian byte order, in C order, and the
  * buffers of values must be aligned for the element type. The library has no
@@ -108,25 +108,47 @@ int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size,
                    uint64_t first_row, uint64_t row_count,
                    void *values, size_t values_capacity, dz_info *info);
 
+/*
+ * Decodes rows first_row to first_row + row_count - 1 and columns first_column
+ * to first_column + column_count - 1 of a chunk into values, of
+ * row_count * column_count elements in C order. A column is an element of a
+ * row, as in dz_info.columns. Only the tiles that overlap the region are
+ * decoded, and only their zstd frames are checked (SPEC.md section 7).
+ */
+int dz_decode_region(dz_context *context, const void *chunk, size_t chunk_size,
+                     uint64_t first_row, uint64_t row_count,
+                     uint64_t first_column, uint64_t column_count,
+                     void *values, size_t values_capacity, dz_info *info);
+
 /* The encoder's choices (SPEC.md section 8). */
 typedef struct dz_encode_options {
-    uint32_t block_rows; /* B, or 0 for the value of SPEC.md section 8 */
-    int mode;            /* DZ_MODE_DIFFERENCE, DZ_MODE_HAAR or DZ_MODE_TRIAL */
-    int zstd_level;      /* passed to libzstd; 0 is libzstd's default level */
-    int zstd_checksum;   /* nonzero to write the content checksum of each frame */
+    uint32_t block_rows;    /* B, or 0 for the value of SPEC.md section 8 */
+    int mode;               /* DZ_MODE_DIFFERENCE, DZ_MODE_HAAR or DZ_MODE_TRIAL */
+    int zstd_level;         /* passed to libzstd; 0 is libzstd's default level */
+    int zstd_checksum;      /* nonzero to write the content checksum of each frame */
+    uint32_t group_columns; /* G, at most C, or 0 for C */
 } dz_encode_options;
 
-/* Options as SPEC.md section 8 recommends: B by its rule, the trial, zstd level 1, no checksum. */
+/* Options as SPEC.md section 8 recommends: B by its rule, G = C, the trial, zstd level 1, no checksum. */
 dz_encode_options dz_default_options(void);
 
-/* B as SPEC.md section 8 recommends, or 0 if a row has more than 2^27 elements. */
+/* B as SPEC.md section 8 recommends for G = C, or 0 if a row has more than 2^27 elements. */
 uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *shape);
 
+/* B as SPEC.md section 8 recommends for G = group_columns (0 for C), or 0 if the arguments are not valid. */
+uint32_t dz_recommended_block_rows_groups(uint8_t dtype, uint8_t ndim, const uint64_t *shape,
+                                          uint32_t group_columns);
+
 /*
- * The largest size of an encoded chunk, or 0 if the arguments are not valid or
- * the size does not fit in size_t. block_rows 0 means the value of section 8.
+ * The largest size of an encoded chunk with G = C, or 0 if the arguments are
+ * not valid or the size does not fit in size_t. block_rows 0 means the value
+ * of section 8.
  */
 size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows);
+
+/* The largest size of an encoded chunk with G = group_columns (0 for C), as dz_encoded_size_bound. */
+size_t dz_encoded_size_bound_groups(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows,
+                                    uint32_t group_columns);
 
 /*
  * Encodes the values of a chunk of the given type and shape. The encoded
