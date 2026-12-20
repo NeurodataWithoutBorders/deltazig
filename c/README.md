@@ -5,6 +5,7 @@ A C11 library that encodes and decodes chunks of format version 0.1, with libzst
 ```sh
 make            # build/libdeltazig.a and the shared library, with libzstd found by pkg-config
 make test       # the test files, and comparisons with the reference decoder (Python with NumPy, zstandard and pytest)
+make size-limit CC="gcc -m32"   # build/size_limit, which checks that DZ_ERROR_SIZE_LIMIT is returned in a 32-bit build for a workspace of more than 4 GiB
 make asan       # the library built with AddressSanitizer and UndefinedBehaviorSanitizer, in build-asan/
 make fuzz       # build-asan/mutate ITERATIONS SEED FILE..., which passes mutated test files to the fuzz target
 make libfuzzer FUZZ_CC=$(brew --prefix llvm)/bin/clang   # build-fuzz/decode_fuzzer, with libFuzzer
@@ -16,3 +17,15 @@ The tests load the shared library with ctypes. To run them against the sanitizer
 DYLD_INSERT_LIBRARIES=$(cc -print-file-name=libclang_rt.asan_osx_dynamic.dylib) ASAN_OPTIONS=detect_leaks=0 \
   DELTAZIG_LIBRARY=build-asan/libdeltazig.dylib python -m pytest tests
 ```
+
+On Linux, preload `$(gcc -print-file-name=libasan.so)` with `LD_PRELOAD` instead.
+
+## Fuzzing runs
+
+Each run is listed with the commit whose library (`src/` and `include/`) it tested. The seeds were the test files of `conformance/`, and every run was made on Apple silicon. libzstd was not instrumented.
+
+| Date | Commit | Driver | Inputs | Result |
+| --- | --- | --- | --- | --- |
+| December 20, 2026 | 3ac31f0 | `build-asan/mutate`, from the 154 test files | 50 million | no failure |
+| December 20, 2026 | 3ac31f0 | libFuzzer, 30 minutes on 6 processes (`-fork=6 -max_len=65536`), from the test files other than `tile_2_27.dzig` | 90.5 million | no crash, out-of-memory error or timeout; coverage stopped growing at 290 edges |
+| December 20, 2026 | e3b9ec1 | `build-asan/mutate`, from the 157 test files | 20 million | no failure |
