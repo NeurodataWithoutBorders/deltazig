@@ -89,6 +89,12 @@ void dz_context_free(dz_context *context);
  * (conditions 1 to 10), without decoding any zstd frame, and fills info.
  * A binding calls it to compare the type and shape with its container's
  * before it decodes the chunk.
+ *
+ * In this function and the decoders, every field of info is set once the
+ * header meets conditions 1 to 6, whatever status is returned afterwards (for
+ * example DZ_ERROR_OUTPUT_TOO_SMALL, after which decoded_size gives the size
+ * needed). If the header fails one of those conditions, info may be partly set
+ * or not set at all.
  */
 int dz_inspect(const void *chunk, size_t chunk_size, dz_info *info);
 
@@ -104,6 +110,12 @@ int dz_decode(dz_context *context, const void *chunk, size_t chunk_size,
  * Decodes rows first_row to first_row + row_count - 1 of a chunk into values,
  * of row_count * columns elements. Only the tiles that hold those rows are
  * decoded, and only their zstd frames are checked (SPEC.md section 7).
+ *
+ * Here and in dz_decode, the workspace holds the planes of a whole tile,
+ * whatever row_count is, and the context keeps it until dz_context_free. A
+ * chunk of less than 100 bytes can declare a tile of 2^27 elements of 8 bytes, whose
+ * planes take 1 GiB, so a binding that decodes untrusted chunks checks the
+ * shape with dz_inspect first (SPEC.md section 9).
  */
 int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size,
                    uint64_t first_row, uint64_t row_count,
@@ -120,11 +132,16 @@ typedef struct dz_encode_options {
 /* Options as SPEC.md section 8 recommends: B by its rule, the trial, zstd level 1, no checksum. */
 dz_encode_options dz_default_options(void);
 
-/* B as SPEC.md section 8 recommends, or 0 if a row has more than 2^27 elements. */
+/*
+ * B as SPEC.md section 8 recommends, or 0 if the arguments are not valid (for
+ * example, a row of more than 2^27 elements) or the chunk size does not fit in
+ * size_t.
+ */
 uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *shape);
 
 /*
- * The largest size of an encoded chunk, or 0 if the arguments are not valid or
+ * The largest size of an encoded chunk, or 0 if the arguments are not valid
+ * (including a block_rows whose tiles would hold more than 2^27 elements) or
  * the size does not fit in size_t. block_rows 0 means the value of section 8.
  */
 size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows);

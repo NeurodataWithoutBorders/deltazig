@@ -151,6 +151,53 @@ def test_output_too_small(context):
     assert LIBRARY.dz_decode(context, chunk, len(chunk), out.ctypes.data, out.nbytes, None) == -100
 
 
+def test_decode_rows_rejects_rows_outside_the_chunk(context):
+    """first_row may equal n0 only with a count of 0, and nothing is written for a rejected or empty range."""
+    chunk = (CONFORMANCE / "valid" / "int16_mode0.dzig").read_bytes()
+    n0 = 300
+    out = np.full((n0, 5), 7, dtype="<i2")
+    for first, count in [(n0 + 1, 0), (n0, 1), (1, n0), (2, 2**64 - 1)]:
+        status = LIBRARY.dz_decode_rows(context, chunk, len(chunk), first, count, out.ctypes.data, out.nbytes, None)
+        assert status == -102, (first, count)
+    for first in (0, n0):
+        assert LIBRARY.dz_decode_rows(context, chunk, len(chunk), first, 0, out.ctypes.data, out.nbytes, None) == 0
+    assert (out == 7).all()
+
+
+def test_encode_output_too_small(context):
+    """A buffer one byte shorter than the encoded chunk is reported, and options NULL gives the default options."""
+    array = generate_conformance.recording(np.random.default_rng(5), (3000, 16), "int16")
+    chunk = c_encode(context, array)
+    shape = (ctypes.c_uint64 * 2)(*array.shape)
+    code = ref.code_from_dtype(array.dtype)
+    size = ctypes.c_size_t()
+    for capacity in (0, 30, len(chunk) - 1):
+        out = ctypes.create_string_buffer(len(chunk))
+        status = LIBRARY.dz_encode(context, array.ctypes.data, code, 2, shape, None, out, capacity, ctypes.byref(size))
+        assert status == -100, capacity
+    out = ctypes.create_string_buffer(len(chunk))
+    assert LIBRARY.dz_encode(context, array.ctypes.data, code, 2, shape, None, out, len(chunk), ctypes.byref(size)) == 0
+    assert out.raw[: size.value] == chunk
+
+
+def test_size_bound_is_0_for_tiles_that_dz_encode_rejects():
+    """671 rows of 200,000 columns fit in a tile of 2^27 elements, and 672 rows do not."""
+    code = ref.code_from_dtype(np.dtype("<i2"))
+    dims = (ctypes.c_uint64 * 2)(1000, 200_000)
+    assert LIBRARY.dz_encoded_size_bound(code, 2, dims, 671) > 0
+    assert LIBRARY.dz_encoded_size_bound(code, 2, dims, 672) == 0
+    wide = (ctypes.c_uint64 * 2)(3, 2**27 + 1)
+    assert LIBRARY.dz_recommended_block_rows(code, 2, wide) == 0
+    assert LIBRARY.dz_encoded_size_bound(code, 2, wide, 1) == 0
+
+
+def test_fixed_mode_1_on_one_column(context):
+    """With one column, mode 1 changes no value, but an encoder told to use mode 1 still writes mode 1 in the directory."""
+    array = generate_conformance.recording(np.random.default_rng(6), (5000,), "int16")
+    chunk = c_encode(context, array, 1000, 1)
+    assert {entry.mode for entry in ref.parse_directory(chunk, ref.parse_header(chunk))} == {1}
+
+
 @pytest.mark.parametrize("dtype", ["<i2", "<u4", "<i8"])
 def test_misaligned_values(context, dtype):
     """A buffer of values that starts half an element past an aligned address is rejected, and nothing is written to it."""
