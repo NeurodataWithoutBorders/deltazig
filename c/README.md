@@ -29,3 +29,5 @@ Each run is listed with the commit whose library (`src/` and `include/`) it test
 | December 20, 2026 | 3ac31f0 | `build-asan/mutate`, from the 154 test files | 50 million | no failure |
 | December 20, 2026 | 3ac31f0 | libFuzzer, 30 minutes on 6 processes (`-fork=6 -max_len=65536`), from the test files other than `tile_2_27.dzig` | 90.5 million | no crash, out-of-memory error or timeout; coverage stopped growing at 290 edges |
 | December 20, 2026 | e3b9ec1 | `build-asan/mutate`, from the 157 test files | 20 million | no failure |
+| December 20, 2026 | d7789ea | `build-asan/mutate` with the fuzz target of bd2b204, which decodes row ranges that end within a tile and compares them with the whole decode, from the 163 test files | 1 million | no failure |
+| December 20, 2026 | d7789ea | libFuzzer with the fuzz target of bd2b204, 3 minutes on 4 processes (`-fork=4 -max_len=65536`), from the test files other than `tile_2_27.dzig` | 24.3 million | no crash, out-of-memory error or timeout; coverage stopped growing at 292 edges |
