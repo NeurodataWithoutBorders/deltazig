@@ -23,10 +23,13 @@ An extracellular electrophysiology recording holds one voltage trace for each re
 
 The format works less well on values that lie on a grid, such as recordings rescaled by a factor that is not an integer before they were stored, and it does not cover floating-point data (`SPEC.md`, section 11). The measurements are from the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark.
 
-## Planned implementations
+## Implementations
 
-- A C library in C11 with a C API, which the HDF5 filter, the Zarr codec and the WebAssembly build call.
-- A reference decoder in Python and NumPy, which follows the specification step by step.
+- [`c/`](c/): a C library in C11 with a C API, which the HDF5 filter, the Zarr codec and the WebAssembly build are to call.
+- [`reference/`](reference/): the reference decoder in Python and NumPy, which follows the specification step by step, with the encoder that writes the test files in [`conformance/`](conformance/).
+
+Planned:
+
 - A decoder in Rust, with a pure-Rust zstd decoder, written from the specification without reading the C library, as a second implementation. Compiled to WebAssembly, it could also serve browser readers such as Neurosift.
 - An HDF5 filter, for HDF5 and NWB files read with h5py, PyNWB, MATLAB and other readers that load HDF5 filter plugins.
 - A Zarr v3 codec, for zarr-python.
