@@ -54,12 +54,12 @@ asan:
 	$(MAKE) BUILD=build-asan CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" LDFLAGS="-fsanitize=address,undefined"
 
 fuzz: asan
-	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -Iinclude \
+	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all $(WARNINGS) -Iinclude \
 		fuzz/decode_fuzzer.c fuzz/mutate.c build-asan/libdeltazig.a $(ZSTD_LIBS) -o build-asan/mutate
 
 libfuzzer:
 	mkdir -p build-fuzz
-	$(FUZZ_CC) -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -Iinclude $(ZSTD_CFLAGS) \
+	$(FUZZ_CC) -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $(WARNINGS) -Iinclude $(ZSTD_CFLAGS) \
 		src/deltazig.c fuzz/decode_fuzzer.c $(ZSTD_LIBS) -o build-fuzz/decode_fuzzer
 
 clean:
