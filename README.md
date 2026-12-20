@@ -16,7 +16,9 @@ deltazig is a lossless compression format for multichannel integer time series, 
 - A Zarr v3 codec, for zarr-python.
 - A WebAssembly build, for HDF5 and Zarr readers in the browser, such as h5wasm and zarrita.js.
 
-The transform comes from the [blosc2-deltazig](https://github.com/rly/blosc2-deltazig) filter for Blosc2, and its compression ratio and speed were measured in the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark ([results](https://rly.github.io/ephys-lossless-compression/)).
+## Prototype
+
+The transform has been prototyped as a Blosc2 filter, [blosc2-deltazig](https://github.com/rly/blosc2-deltazig), whose compression ratio and speed are measured in the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark ([results](https://rly.github.io/ephys-lossless-compression/)).
 
 ## License
 
