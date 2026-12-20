@@ -4,7 +4,7 @@ Format version 0.1, a draft. Files in a draft version must not be written to pub
 
 ## 1. Purpose and scope
 
-This document defines how one chunk of a multichannel integer time series, such as an extracellular electrophysiology recording of shape (samples, channels), is encoded into bytes and decoded back. The format is meant to be used inside other containers: as an HDF5 filter, as a Zarr v3 codec, and from WebAssembly. Each encoded chunk is self-describing, so that it can be decoded without the metadata of the container that holds it.
+This document defines how one chunk of a multichannel integer time series, such as an extracellular electrophysiology recording of shape (samples, channels), is encoded into bytes and decoded back. Each encoded chunk is self-describing, so that it can be decoded without the metadata of any container that holds it. Its use in HDF5 and Zarr is described in section 9.
 
 The encoding is lossless. Every valid input is decoded to exactly the values that were encoded.
 
