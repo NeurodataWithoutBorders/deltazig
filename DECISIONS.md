@@ -28,7 +28,7 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 **Chosen.** diffzig, for the two steps that every mode shares (the time difference and the zigzag). On December 19, 2026, the name was not taken on PyPI, npm, crates.io or conda-forge.
 
-**Rejected.** deltazz, the name of the Blosc2 filter, so that the two formats are not confused.
+**Rejected.** deltazz, the name used while the transform was prototyped as a Blosc2 filter in rly/blosc2-deltazz (since renamed [rly/blosc2-deltazig](https://github.com/rly/blosc2-deltazig)), because it is hard to say.
 
 ## The name deltazig (December 19, 2026)
 
