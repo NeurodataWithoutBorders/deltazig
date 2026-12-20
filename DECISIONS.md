@@ -32,6 +32,32 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 **Rejected.** The Haar mode for every tile, because it lowers the ratio on most AP-band recordings and on grid data.
 
+## Mean prediction is not in version 0.1 (December 19, 2026)
+
+**Chosen.** Version 0.1 defines modes 0 and 1. The mode values 2 and 3, and bytes 20 to 23 of the header, are reserved, so that mean prediction across columns can be added in a later minor version without changing the layout. Its draft definition is in sections 5.2 and 5.3 of [`SPEC.md` at commit dc17496](https://github.com/NeurodataWithoutBorders/deltazig/blob/dc17496/SPEC.md): mode 2 predicts each column from the mean of the columns before it, and mode 3 does the same within interleaved groups of columns, such as the channels that a Neuropixels 1.0 probe converts in the same time slot.
+
+**Measurements** (ephys-lossless-compression, `explored/README.md`, "Mean modes in deltazig"). The blosc2-deltazig prototype implements both modes. On 38 recordings, a choice among the four modes gave the same ratio as the choice between modes 0 and 1 on all but three: dwiel-np07-ap rose by 20% (from 2.79 to 3.34), ibl-cshl047-ap by 1.7% and mohapatra-m509-ap by 0.6%. On recordings whose values lie on a grid, the mean modes lowered the ratio by 19% to 29%, and the trials did not choose them. Blocks in the mean modes were decoded at a median of about 1.0 GB/s, against 1.6 GB/s for mode 0 in the same session. The gain on dwiel-np07-ap comes from noise tied to the probe's sampling slots. On the other recordings, the Haar mode already removed what a mean would.
+
+**Rejected.** Modes 2 and 3 in version 0.1, because they raised the ratio by more than 2% on one recording of 38, and every decoder would have to implement and test them. Their addition should be reconsidered when recordings from another source show noise tied to the sampling slots, and the group parameters of mode 3 should then be measured for probes other than Neuropixels 1.0.
+
+## Choosing the mode without state shared between chunks (December 19, 2026)
+
+**Chosen.** An encoder uses either one mode for every tile, chosen when the dataset is created, or a trial of modes 0 and 1 on the first tile of each chunk, whose winner is used for every tile of that chunk (`SPEC.md`, section 8). Either way, the bytes of a chunk depend only on the chunk and the encoder's configuration.
+
+**Measurements** (ephys-lossless-compression draft, section 5.9). On 48 of 51 multichannel recordings, a mode chosen once per recording from a trial on its first chunk gave the same ratio as trials repeated through the recording. On two recordings it gave a ratio 0.01% and 0.16% lower. On aind-790025-opto-ap, mode 0 won the trial in the first segment and mode 1 in the other two, so the ratio was 3.2% lower. Choosing the mode by encoding every whole chunk in both modes halved the median encoding speed. A trial on the first tile of each chunk has not been measured.
+
+**Rejected.** A trial on every 64th chunk, whose winner is used up to the next trial. The Python writer of blosc2-deltazig used it in the benchmark: it compressed the chunks itself, in order, and wrote them with HDF5's direct chunk write. An HDF5 filter cannot do the same, because it is called with one chunk and its client data, with no chunk index and no state shared between calls. Applications may also write chunks in any order, and Zarr may encode them in parallel. The bytes of each chunk would also depend on which chunks had been written before it.
+
+## A new format, with pcodec and WavPack as alternatives (December 19, 2026)
+
+**Chosen.** deltazig is developed as a new format for raw multichannel recordings, although pcodec and WavPack compress them almost as well and can already be used in Zarr.
+
+**Measurements** (ephys-lossless-compression draft, abstract and section 5, on one Apple M1 Pro, one thread). On 25 raw recordings, the harmonic mean ratio was 2.90 for the blosc2-deltazig prototype with the mode chosen by trials, 2.85 for pcodec at its default level 8 on transposed chunks, and 2.89 for WavPack level 3. The prototype decoded at a median of 1.6 GB/s, about twice as fast as pcodec and 21 times as fast as WavPack, In the groups of raw AP-band, LF-band and wideband recordings, its median encoding speed was 590 to 1,190 MB/s, against 100 to 140 MB/s for pcodec and under 55 MB/s for WavPack. pcodec compressed some data better: on the wideband recordings from other probes its ratio was 2.16 against 2.12, and on 20 rescaled Neuropixels AP-band recordings, 14 of which have values on a grid, pcodec at level 12 reached 2.68 against 2.38, because pcodec exploits the grid and deltazig does not.
+
+**Reason.** The ratios on raw recordings are within 2% of each other, so the case for deltazig rests on speed. Analyses such as spike sorting and motion correction read the raw data several times, and a decoder that is slower than a fast disk slows them down. WavPack decodes at under 100 MB/s on one thread.
+
+**Rejected.** pcodec through an HDF5 filter, which is the strongest alternative, because it needs no new format. An HDF5 filter for pcodec has been proposed in [HDFGroup/hdf5_plugins#326](https://github.com/HDFGroup/hdf5_plugins/pull/326), and pcodec codecs for zarrita.js ([manzt/zarrita.js#479](https://github.com/manzt/zarrita.js/pull/479)) and zarr-matlab ([catalystneuro/zarr-matlab#45](https://github.com/catalystneuro/zarr-matlab/pull/45)) have been written. It was not chosen because the prototype decoded twice as fast and encoded 4 to 9 times as fast. All of these speeds were measured on one Apple M1 Pro, and the pcodec filter has not been benchmarked through HDF5. This decision should be reconsidered if the gap in decoding speed is much smaller on x86-64 processors, or if the pcodec filter is distributed by hdf5plugin long before deltazig has two conforming decoders. WavPack, because it decodes at under 100 MB/s on one thread and has no HDF5 filter in hdf5plugin.
+
 ## The name diffzig (December 19, 2026)
 
 **Chosen.** diffzig, for the two steps that every mode shares (the time difference and the zigzag). On December 19, 2026, the name was not taken on PyPI, npm, crates.io or conda-forge.

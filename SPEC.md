@@ -42,7 +42,7 @@ A chunk with n0 = 0 or C = 0 has no tiles.
 
 ## 5. Transform of one tile
 
-Each tile has a mode, stored in the tile directory (section 6.2). The encoder MAY choose a different mode for each tile. A decoder MUST reject a mode that it does not know.
+Each tile has a mode, stored in the tile directory (section 6.2). The encoder MAY choose a different mode for each tile. This version defines modes 0 and 1. The values 2 and 3 are reserved for mean prediction across columns, which may be defined in a later minor version (DECISIONS.md). A decoder MUST reject a mode that it does not know.
 
 For a tile with values x[r][i], the encoder computes:
 
@@ -50,8 +50,6 @@ For a tile with values x[r][i], the encoder computes:
 2. **Transform across columns**, on each row d[r] separately, which gives y[r]:
    - Mode 0: y[r][i] = d[r][i].
    - Mode 1: the integer Haar transform of section 5.1.
-   - Mode 2: the mean prediction of section 5.2, with all columns in one group.
-   - Mode 3: the mean prediction of section 5.2, with the interleaved groups of section 5.3.
 3. **Zigzag.** z[r][i] = (y << 1) XOR (y >> (w − 1)), with y read as signed. Small negative and positive values both become small unsigned values.
 
 The decoder applies the inverse of each step in reverse order.
@@ -73,25 +71,6 @@ For a row of 384 values, the levels act on the first 384, 192, 96, 48, 24, 12, 6
 
 The inverse of a level computes e = l − (h >> 1) and o = h + e, and the levels are inverted from the last to the first.
 
-### 5.2 Mean prediction (modes 2 and 3)
-
-Each column is predicted by the mean of columns that come before it in its group, which removes a signal that the columns of a group share. The columns of the tile are divided into groups (one group in mode 2, section 5.3 for mode 3). Within each group, the columns are numbered k = 0, 1, 2, ... in increasing order of i.
-
-For the column numbered k in its group:
-
-- if k = 0, y[r][i] = d[r][i];
-- if k ≥ 1, let 2^m be the largest power of two that is at most k. Let S be the sum of d[r] over the columns numbered 0 to 2^m − 1 in the same group, each value read as signed, computed modulo 2^64 and read as a signed 64-bit integer. Then p = S >> m (an arithmetic shift of the 64-bit value), reduced modulo 2^w, and y[r][i] = d[r][i] − p.
-
-The predictor p depends only on values of columns that come earlier in the same group, so the decoder can compute it from columns that it has already decoded. The mean is computed only over a power of two of columns, so a shift replaces the division. For w ≤ 32 and fewer than 2^32 columns, S is the exact sum and p is the floor of the mean of those columns.
-
-### 5.3 Interleaved groups (mode 3)
-
-The header holds two parameters, group_count (K ≥ 1) and run_length (W ≥ 1). The columns are dealt to the K groups in runs of W: the first W columns go to group 0, the next W to group 1, and so on, and after K runs the cycle starts again at group 0. Column i of the tile therefore belongs to group floor((i mod (K × W)) / W).
-
-Interleaved groups suit data in which columns that share a signal are spaced at a regular interval. For example, a Neuropixels 1.0 probe converts its 384 channels in 12 time slots, and with K = 12 and W = 2, the 32 channels that are converted in the same slot, stored in channel order, fall in one group.
-
-The groups follow the index i within the tile. If a tile starts at a column s of the data that is a multiple of W, the column s + i, which belongs to group g of the tile, belongs to group (s / W + g) mod K of the data, so the groups of the tile are those of the data, numbered differently. Because the prediction uses only columns of the same group, the numbering does not matter. An encoder that uses mode 3 SHOULD therefore choose G as a multiple of W, and a container that splits the columns into chunks SHOULD start each chunk at a multiple of W columns.
-
 ## 6. Byte layout
 
 All integers in the header and the tile directory are unsigned and little-endian.
@@ -110,8 +89,7 @@ An encoded chunk is the header, then the tile directory, then the payload.
 | 8 | 4 | flags | Reserved, MUST be 0 |
 | 12 | 4 | block_rows | B |
 | 16 | 4 | group_columns | G |
-| 20 | 2 | group_count | K (0 if no tile uses mode 3) |
-| 22 | 2 | run_length | W (0 if no tile uses mode 3) |
+| 20 | 4 | reserved | MUST be 0 |
 | 24 | 8 × ndim | shape | n0, ..., nk as unsigned 64-bit integers |
 
 The header is 24 + 8 × ndim bytes long, and the shape starts at a multiple of 8 bytes.
@@ -124,7 +102,7 @@ The directory has one entry for each tile, in the order of section 4. Each entry
 
 | Size | Field | Meaning |
 |---|---|---|
-| 1 | mode | 0 to 3 (section 5) |
+| 1 | mode | 0 or 1 (section 5) |
 | 5 × (w / 8) | planes | For each byte plane k = 0, ..., w / 8 − 1 (section 6.3): 1 byte of plane coding, then 4 bytes of the length of the plane's data in the payload |
 
 so an entry has 1 + 5 × (w / 8) bytes.
@@ -150,11 +128,11 @@ The offset of a tile's data in the payload is the sum of the lengths of all earl
 Encoded chunks may come from untrusted sources. A decoder MUST reject the chunk, without reading or writing outside its buffers, if any of the following holds:
 
 - the magic does not match, or the version is not supported (section 6.1);
-- dtype is not one of the 8 valid values of section 6.1, a bit of flags is set, ndim is 0 or above 32, B is 0, or G is 0;
+- dtype is not one of the 8 valid values of section 6.1, a bit of flags or of the reserved field is set, ndim is 0 or above 32, B is 0, or G is 0;
 - the product of the shape, the decoded size in bytes, the number of tiles, the size of the directory or the running sum of the plane lengths overflows a 64-bit integer, or one of them exceeds a limit set by the caller;
 - a tile has R × Ct of 2^32 or more;
 - the chunk is shorter than the header and the directory;
-- a mode or a plane coding is not known, a tile has mode 3 and K or W is 0, or no tile has mode 3 and K or W is not 0;
+- a mode or a plane coding is not known;
 - the sum of the plane lengths differs from the length of the payload (no bytes may follow the last plane);
 - a stored plane has a length other than R × Ct, or a zero plane a length other than 0;
 - a zstd plane does not meet the conditions of section 6.3, its frame is invalid, it fails its checksum, or it decodes to a length other than R × Ct.
@@ -168,7 +146,7 @@ These choices affect only the size and the speed, and every decoder must accept 
 - B is the largest divisor of n0 that is at most 2000, or, if that divisor is less than half of min(n0, 2000), ceil(n0 / ceil(n0 / 2000)). This rule was chosen in the [ephys-lossless-compression](https://github.com/rly/ephys-lossless-compression) benchmark for the Blosc2 prototype, where a block length that does not divide the chunk length slowed both encoding and decoding. Tiles are not padded, so the rule may matter less here, which has not been measured.
 - G = C, unless readers are expected to read a few channels at a time. Blocks of 64 channels compressed within 0.5% of blocks of all channels in that benchmark.
 - Planes are coded with zstd at level 1, as zero when all their bytes are 0, and as stored when zstd does not make them shorter. An encoded chunk is then never longer than its header and directory plus the size of the chunk, which bounds the buffer that an encoder needs.
-- The mode of every 64th chunk is chosen by encoding the whole chunk in each candidate mode and keeping the smallest, and the same mode is used for all tiles of that chunk and of the chunks up to the next trial. In the benchmark, where the trial was run on the first chunk of each segment of 10 or 20 chunks, choosing the mode for every chunk compressed at most 0.3% better. The candidate modes are 0 and 1, and also 2 and 3 when K and W are known for the data, as for Neuropixels 1.0 recordings.
+- The encoder is configured in one of two ways. Either one mode is used for every tile, chosen when the dataset is created (for example, by encoding a sample of the data in each mode), or the first tile of each chunk is encoded in modes 0 and 1, and the mode that gives the shorter tile is used for every tile of that chunk. In both ways, the bytes of an encoded chunk depend only on the chunk and the configuration, so that chunks can be encoded in any order and in parallel. In the benchmark, a mode chosen once for each recording gave the same ratio as repeated trials on 48 of 51 recordings (DECISIONS.md).
 
 ## 9. Use in containers
 
@@ -185,7 +163,6 @@ A set of test files accompanies this document. Each is an encoded chunk with the
 - every element type, each mode, and the extreme values of each type;
 - one column, a row of 1 to 33 columns, 383, 384 and 385 columns, and a 1-dimensional and a 3-dimensional chunk;
 - a last row block shorter than B and a last column group shorter than G;
-- mode 3 with G a multiple of W and with G not a multiple;
 - each condition of the zstd plane coding (section 6.3): two frames, a skippable frame, trailing bytes, no declared content size, a dictionary, and a window above 2^27 bytes;
 - every plane coding, and a chunk with tiles in different modes;
 - a chunk with no tiles;
@@ -198,9 +175,8 @@ The reference decoder is written in Python with NumPy and the zstandard package,
 ## 11. Open questions
 
 1. **Checksums.** A zstd frame can carry a checksum of its content, but stored and zero planes and the header are not covered. A checksum of the whole decoded chunk (for example CRC32C) would cover everything at a small cost in speed. Checksums could also be left to the containers, which provide them (HDF5's Fletcher32 filter, Zarr v3's crc32c codec).
-2. **Interleaved groups for other data.** K and W have been chosen and measured only for Neuropixels 1.0. Neuropixels 2.0 probes convert their channels in a different order, which has not been measured.
-3. **Float data.** The format covers integers only. LFP or processed series stored as float32 would need a mapping to integers, or a separate codec.
-4. **Limits.** Section 4 limits a tile to fewer than 2^32 elements. Whether to fix a maximum size of a chunk or a row in the format itself, so that every decoder can accept every valid chunk.
-5. **Planes for 1-byte types.** For w = 8 there is one plane, so the byte split gives nothing and the format is the transform followed by zstd.
-6. **HDF5 cd_values.** The layout of the encoder's choices, the element type, the chunk shape and the byte order in cd_values (section 9). They are stored in every file, so their layout is part of the format.
-7. **Other tile codings.** A tile is coded only as byte planes. A coder that models the values directly, such as the adaptive range coder of muxpred, which compressed the Neuropixels AP band 9% better than this format in the benchmark, would need a directory entry of another form.
+2. **Float data.** The format covers integers only. LFP or processed series stored as float32 would need a mapping to integers, or a separate codec.
+3. **Limits.** Section 4 limits a tile to fewer than 2^32 elements. Whether to fix a maximum size of a chunk or a row in the format itself, so that every decoder can accept every valid chunk.
+4. **Planes for 1-byte types.** For w = 8 there is one plane, so the byte split gives nothing and the format is the transform followed by zstd.
+5. **HDF5 cd_values.** The layout of the encoder's choices, the element type, the chunk shape and the byte order in cd_values (section 9). They are stored in every file, so their layout is part of the format.
+6. **Other tile codings.** A tile is coded only as byte planes. A coder that models the values directly, such as the adaptive range coder of muxpred, which compressed the Neuropixels AP band 9% better than this format in the benchmark, would need a directory entry of another form.

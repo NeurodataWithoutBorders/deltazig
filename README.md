@@ -1,6 +1,6 @@
 # deltazig
 
-deltazig is a lossless compression format for multichannel integer time series, such as raw extracellular electrophysiology recordings. Each channel is replaced by its difference between consecutive samples. The differences of each sample can then be transformed across channels, either by an integer Haar transform or by predicting each channel from the mean of channels before it, over all channels or over interleaved groups of channels. The results are zigzag-encoded and split into byte planes, and each plane is compressed with zstd. Each encoded chunk holds its own parameters, so it can be decoded without the metadata of any container, and all implementations share one specification and one set of test files.
+deltazig is a lossless compression format for multichannel integer time series, such as raw extracellular electrophysiology recordings. Each channel is replaced by its difference between consecutive samples. The differences of each sample can then be transformed across channels by an integer Haar transform, which removes a signal that neighboring channels share. The results are zigzag-encoded and split into byte planes, and each plane is compressed with zstd. Each encoded chunk holds its own parameters, so it can be decoded without the metadata of any container, and all implementations share one specification and one set of test files.
 
 **Status: draft.** The format is at version 0.x and may change in ways that make files written with it unreadable by later versions. Do not write deltazig data to public archives or keep the only copy of any data in it.
 
@@ -26,7 +26,7 @@ The transform has been prototyped as a Blosc2 filter, [blosc2-deltazig](https://
 - Zigzag encoding maps small signed values to small unsigned values, as in Protocol Buffers.
 - Sprintz (Blalock et al., 2018) also predicts each value from the previous sample of its channel, and packs the differences into bits rather than compressing byte planes (see DECISIONS.md).
 - Blosc2's bytedelta filter takes differences between consecutive bytes of each shuffled byte stream, rather than between consecutive values of a channel.
-- Audio codecs such as FLAC and WavPack remove the signal that the two channels of a stereo recording share. The cross-channel modes do the same across many channels.
+- Audio codecs such as FLAC and WavPack remove the signal that the two channels of a stereo recording share. The Haar mode does the same across many channels.
 
 ## License
 
