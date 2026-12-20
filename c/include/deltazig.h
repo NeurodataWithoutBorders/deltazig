@@ -121,7 +121,11 @@ int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size,
                    uint64_t first_row, uint64_t row_count,
                    void *values, size_t values_capacity, dz_info *info);
 
-/* The encoder's choices (SPEC.md section 8). */
+/*
+ * The encoder's choices (SPEC.md section 8). Options set to zero give mode
+ * DZ_MODE_DIFFERENCE and libzstd's default level, so a caller starts from
+ * dz_default_options() for the recommended choices.
+ */
 typedef struct dz_encode_options {
     uint32_t block_rows; /* B, or 0 for the value of SPEC.md section 8 */
     int mode;            /* DZ_MODE_DIFFERENCE, DZ_MODE_HAAR or DZ_MODE_TRIAL */
@@ -150,7 +154,9 @@ size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape,
  * Encodes the values of a chunk of the given type and shape. The encoded
  * chunk is written to chunk, and its size to *chunk_size. A chunk_capacity of
  * dz_encoded_size_bound() is always enough. options may be NULL for the
- * defaults.
+ * defaults. Returns DZ_ERROR_ARGUMENT for a type or shape that no chunk can
+ * have (SPEC.md section 7, conditions 3, 5 and 6), and DZ_ERROR_SIZE_LIMIT for
+ * a chunk whose sizes do not fit in size_t.
  */
 int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t ndim,
               const uint64_t *shape, const dz_encode_options *options,

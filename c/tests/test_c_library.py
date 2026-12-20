@@ -246,6 +246,15 @@ def test_encoder_follows_section_8(context):
             assert [e.codings for e in c_entries] == [e.codings for e in r_entries]
 
 
+def test_encode_rejects_a_decoded_size_above_2_64(context):
+    """A shape of 2^62 int32 values, whose decoded size is 2^64 bytes, is one that no chunk can have (condition 5)."""
+    shape = (ctypes.c_uint64 * 1)(2**62)
+    values = ctypes.create_string_buffer(16)
+    out = ctypes.create_string_buffer(256)
+    size = ctypes.c_size_t()
+    assert LIBRARY.dz_encode(context, values, 0x12, 1, shape, None, out, len(out), ctypes.byref(size)) == -102
+
+
 def test_recommended_block_rows():
     shapes = [((100_000, 384), 2), ((100_000, 16), 2), ((100_000,), 2), ((1000, 512, 512), 2), ((50, 384), 2), ((10, 2**27), 1), ((10**6, 3), 8)]
     if ctypes.sizeof(ctypes.c_size_t) == 8:
