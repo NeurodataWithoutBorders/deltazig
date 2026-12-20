@@ -1,16 +1,28 @@
 /*
  * A fuzz target for the decoder, for libFuzzer and similar tools. Each input is
  * a chunk. The target checks it, decodes it if its decoded size is at most
- * 64 MiB, and decodes a range of its rows chosen from its length.
+ * 64 MiB, and decodes a range of its rows chosen from a hash of its bytes. The
+ * range may start and end anywhere, including within a tile, and may be empty.
+ * Where the whole chunk is decoded, the rows must equal the rows of the whole.
  */
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "deltazig.h"
 
 #define MAX_DECODED_SIZE (UINT64_C(64) << 20)
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
+/* FNV-1a, so that the range of rows depends on every byte of the input. */
+static uint64_t hash_bytes(const uint8_t *data, size_t size) {
+    uint64_t h = UINT64_C(14695981039346656037);
+    for (size_t i = 0; i < size; i++) {
+        h = (h ^ data[i]) * UINT64_C(1099511628211);
+    }
+    return h;
+}
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     static dz_context *context = NULL;
@@ -37,16 +49,29 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (values == NULL) {
         return 0;
     }
-    int status = dz_decode(context, data, size, values, (size_t)info.decoded_size, NULL);
-    if (status != DZ_OK && status != DZ_ERROR_ZSTD_PLANE) {
+    int whole = dz_decode(context, data, size, values, (size_t)info.decoded_size, NULL);
+    if (whole != DZ_OK && whole != DZ_ERROR_ZSTD_PLANE) {
         abort();
     }
-    uint64_t first = size % info.shape[0];
-    uint64_t count = info.shape[0] - first;
-    status = dz_decode_rows(context, data, size, first, count, values, (size_t)info.decoded_size, NULL);
-    if (status != DZ_OK && status != DZ_ERROR_ZSTD_PLANE) {
+    uint64_t h = hash_bytes(data, size);
+    uint64_t first = h % info.shape[0];
+    uint64_t count = (h >> 32) % (info.shape[0] - first + 1);
+    size_t row_bytes = (size_t)(info.decoded_size / info.shape[0]);
+    size_t rows_size = (size_t)count * row_bytes;
+    uint8_t *rows = malloc(rows_size > 0 ? rows_size : 1);
+    if (rows == NULL) {
+        free(values);
+        return 0;
+    }
+    int part = dz_decode_rows(context, data, size, first, count, rows, rows_size, NULL);
+    /* The zstd frames of the rows' tiles are among those that the whole decode checked. */
+    if (part != DZ_OK && (part != DZ_ERROR_ZSTD_PLANE || whole == DZ_OK)) {
         abort();
     }
+    if (whole == DZ_OK && memcmp(rows, values + (size_t)first * row_bytes, rows_size) != 0) {
+        abort();
+    }
+    free(rows);
     free(values);
     return 0;
 }
