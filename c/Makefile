@@ -3,8 +3,10 @@
 #   make test       the conformance and differential tests (needs Python with NumPy, zstandard and pytest)
 #   make asan       the libraries built with AddressSanitizer and UndefinedBehaviorSanitizer, in build-asan/
 #   make fuzz       build-asan/mutate, which passes mutated test files to the fuzz target under the sanitizers
+#   make libfuzzer  build-fuzz/decode_fuzzer, the fuzz target with libFuzzer, built with FUZZ_CC (a clang that ships libFuzzer)
 
 CC ?= cc
+FUZZ_CC ?= clang
 PYTHON ?= python3
 ZSTD_CFLAGS := $(shell pkg-config --cflags libzstd)
 ZSTD_LIBS := $(shell pkg-config --libs libzstd)
@@ -45,7 +47,12 @@ fuzz: asan
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -Iinclude \
 		fuzz/decode_fuzzer.c fuzz/mutate.c build-asan/libdeltazig.a $(ZSTD_LIBS) -o build-asan/mutate
 
-clean:
-	rm -rf build build-asan
+libfuzzer:
+	mkdir -p build-fuzz
+	$(FUZZ_CC) -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -Iinclude $(ZSTD_CFLAGS) \
+		src/deltazig.c fuzz/decode_fuzzer.c $(ZSTD_LIBS) -o build-fuzz/decode_fuzzer
 
-.PHONY: all test asan fuzz clean
+clean:
+	rm -rf build build-asan build-fuzz
+
+.PHONY: all test asan fuzz libfuzzer clean

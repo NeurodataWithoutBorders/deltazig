@@ -6,6 +6,8 @@ A C11 library that encodes and decodes chunks of format version 0.1, with libzst
 make            # build/libdeltazig.a and the shared library, with libzstd found by pkg-config
 make test       # the test files, and comparisons with the reference decoder (Python with NumPy, zstandard and pytest)
 make asan       # the library built with AddressSanitizer and UndefinedBehaviorSanitizer, in build-asan/
+make fuzz       # build-asan/mutate ITERATIONS SEED FILE..., which passes mutated test files to the fuzz target
+make libfuzzer FUZZ_CC=$(brew --prefix llvm)/bin/clang   # build-fuzz/decode_fuzzer, with libFuzzer
 ```
 
 The tests load the shared library with ctypes. To run them against the sanitizer build on macOS, preload the AddressSanitizer runtime:
