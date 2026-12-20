@@ -62,9 +62,17 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 **Chosen.** The library is written in C11, behind a plain C header. A second decoder is to be written in Rust from `SPEC.md`, without reading the C library.
 
-**Reason.** Every user of the library loads a C interface: HDF5 filter plugins, which h5py, MATLAB, HDFView, R and Julia load, Python bindings through ctypes or cffi, and WebAssembly builds through Emscripten. The core is small (validating the header and directory, two transforms for four widths, zigzag, splitting the planes, and calls to zstd), so the abstractions of C++ would add little. zstd, Blosc, LZ4, zfp and bitshuffle are also written in C. The transforms of blosc2-deltazig are in C and can be reused. The library is to have no global state, keep its zstd contexts in a context that the caller can reuse, take the byte order of the values as a parameter, decode into a buffer of the caller's type and shape, decode a region of tiles on request, give a bound on the encoded size, and return a distinct error code for each condition of `SPEC.md`, section 7.
+**Reason.** Every user of the library loads a C interface: HDF5 filter plugins, which h5py, MATLAB, HDFView, R and Julia load, Python bindings through ctypes or cffi, and WebAssembly builds through Emscripten. The core is small (validating the header and directory, two transforms for four widths, zigzag, splitting the planes, and calls to zstd), so the abstractions of C++ would add little. zstd, Blosc, LZ4, zfp and bitshuffle are also written in C. The transforms of blosc2-deltazig are in C and can be reused. The library is to have no global state, keep its zstd contexts in a context that the caller can reuse, decode into a buffer of the caller's type and shape, decode a region of tiles on request, give a bound on the encoded size, and return a distinct error code for each condition of `SPEC.md`, section 7.
 
 **Rejected.** C++, because a C++ library needs a C wrapper for all of these users, and a plugin linked against one version of libstdc++ can fail to load in a program that ships another (MATLAB on Linux ships its own). Rust for the main library, because building hdf5plugin would then need a Rust toolchain, although pcodec's HDF5 filter is a Rust codec used through a C shim. Rust was chosen for the second decoder instead, because memory safety matters most in code that parses untrusted bytes, as a decoder for readers in the browser would, and because disagreements between two decoders written separately expose bugs and gaps in the specification.
+
+## Little-endian values only (December 19, 2026)
+
+**Chosen.** The library reads and writes values in little-endian byte order, and the HDF5 filter refuses datasets whose integer type is big-endian (`SPEC.md`, sections 3 and 9).
+
+**Reason.** The processors in common use (x86-64, ARM, RISC-V, and POWER under Linux) are little-endian. The encoded bytes do not depend on the byte order of the values, so a byte swap can be added to the HDF5 filter later without a change to the format.
+
+**Rejected.** The byte order as a parameter of the library and an entry in the HDF5 cd_values, because it adds a code path and a stored field for data that no known user has. Big-endian integers do occur where data comes from FITS files (astropy returns them as big-endian arrays, and h5py keeps that byte order) or from older SEG-Y seismic files. Such data is converted to little-endian before it is written.
 
 ## The name diffzig (December 19, 2026)
 
