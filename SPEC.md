@@ -98,7 +98,7 @@ The header is 24 + 8 × ndim bytes long, and the shape starts at a multiple of 8
 
 A decoder MUST reject a chunk whose version_major it does not support.
 
-While version_major is 0, each version_minor is a separate format, because a draft may change in any way. An encoder MUST write the version_minor that it implements, and a decoder MUST reject a version_minor that it does not implement.
+While version_major is 0, each version_minor is a separate format, because a draft may change in any way. An encoder MUST write the version_minor that it implements, and a decoder MUST reject a version_minor that it does not implement. Until the first release of a library that implements this specification, version 0.1 may itself change, and the test files are regenerated with each change. From that release, every change to the format gives a new version_minor.
 
 From version 1.0, a minor version may only add features, such as a mode or a plane coding. A decoder that supports a version_major MUST decode every version_minor of it that it knows, and MUST reject a version_minor higher than the highest it knows. An encoder MUST write the lowest version_minor that defines every feature the chunk uses, so that a chunk that uses no feature of a later minor version can be read by older decoders.
 

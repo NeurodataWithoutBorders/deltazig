@@ -2,7 +2,7 @@
 
 deltazig is a lossless compression format for multichannel integer time series, such as raw extracellular electrophysiology recordings. Each channel is replaced by its difference between consecutive samples. The differences of each sample can then be transformed across channels by an integer Haar transform, which removes a signal that neighboring channels share. The results are zigzag-encoded and split into byte planes, and each plane is compressed with zstd. Each encoded chunk holds its own parameters, so it can be decoded without the metadata of any container, and all implementations are to share one specification and one set of test files.
 
-**Status: draft.** The format is at version 0.x and may change in ways that make files written with it unreadable by later versions. Do not write deltazig data to public archives or keep the only copy of any data in it.
+**Status: draft.** The format is at version 0.x and may change in ways that make files written with it unreadable by later versions. Do not write deltazig data to public archives or keep the only copy of any data in it. Until the library's first release, version 0.1 itself may change, so chunks written with one commit may be rejected by a later one ([SPEC.md](SPEC.md), section 6.1).
 
 - [SPEC.md](SPEC.md) defines the format.
 - [DECISIONS.md](DECISIONS.md) records the design decisions and the measurements behind them.
