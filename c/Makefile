@@ -11,7 +11,7 @@ CC ?= cc
 FUZZ_CC ?= clang
 PYTHON ?= python3
 ZSTD_CFLAGS := $(shell pkg-config --cflags libzstd)
-ZSTD_LIBS := $(shell pkg-config --libs libzstd)
+LIBS := $(shell pkg-config --libs libzstd) -lm
 WARNINGS := -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror
 CFLAGS ?= -O3
 BUILD ?= build
@@ -37,17 +37,17 @@ $(BUILD)/libdeltazig.a: $(BUILD)/deltazig.o
 	ar rcs $@ $^
 
 $(BUILD)/$(SHARED): $(BUILD)/deltazig.o
-	$(CC) $(SHARED_FLAGS) $(LDFLAGS) -o $@ $^ $(ZSTD_LIBS)
+	$(CC) $(SHARED_FLAGS) $(LDFLAGS) -o $@ $^ $(LIBS)
 
 test: all
 	DELTAZIG_LIBRARY=$(BUILD)/$(SHARED) $(PYTHON) -m pytest -q -p no:cacheprovider tests
 
 size-limit: $(BUILD)/libdeltazig.a
-	$(CC) -std=c11 $(CFLAGS) $(WARNINGS) -Iinclude tests/size_limit.c $(BUILD)/libdeltazig.a $(ZSTD_LIBS) -o $(BUILD)/size_limit
+	$(CC) -std=c11 $(CFLAGS) $(WARNINGS) -Iinclude tests/size_limit.c $(BUILD)/libdeltazig.a $(LIBS) -o $(BUILD)/size_limit
 	$(BUILD)/size_limit
 
 conformance: $(BUILD)/libdeltazig.a
-	$(CC) -std=c11 $(CFLAGS) $(WARNINGS) -Iinclude tests/run_conformance.c $(BUILD)/libdeltazig.a $(ZSTD_LIBS) -o $(BUILD)/run_conformance
+	$(CC) -std=c11 $(CFLAGS) $(WARNINGS) -Iinclude tests/run_conformance.c $(BUILD)/libdeltazig.a $(LIBS) -o $(BUILD)/run_conformance
 	$(BUILD)/run_conformance ../conformance
 
 asan:
@@ -55,12 +55,12 @@ asan:
 
 fuzz: asan
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all $(WARNINGS) -Iinclude \
-		fuzz/decode_fuzzer.c fuzz/mutate.c build-asan/libdeltazig.a $(ZSTD_LIBS) -o build-asan/mutate
+		fuzz/decode_fuzzer.c fuzz/mutate.c build-asan/libdeltazig.a $(LIBS) -o build-asan/mutate
 
 libfuzzer:
 	mkdir -p build-fuzz
 	$(FUZZ_CC) -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $(WARNINGS) -Iinclude $(ZSTD_CFLAGS) \
-		src/deltazig.c fuzz/decode_fuzzer.c $(ZSTD_LIBS) -o build-fuzz/decode_fuzzer
+		src/deltazig.c fuzz/decode_fuzzer.c $(LIBS) -o build-fuzz/decode_fuzzer
 
 clean:
 	rm -rf build build-asan build-fuzz

@@ -2,6 +2,7 @@
 
 #include "deltazig.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,6 +32,9 @@
 #define CODING_STORED 0
 #define CODING_ZERO 1
 #define CODING_ZSTD 2
+/* The step and offset of a column on a grid are fixed-point numbers with this many fraction bits (section 5.2). */
+#define GRID_FRACTION_BITS 20
+#define GRID_ONE (INT64_C(1) << GRID_FRACTION_BITS)
 /* Each part of a workspace starts at a multiple of this many bytes from its start, which malloc aligns for any element type. */
 #define PART_OFFSET_MULTIPLE 64u
 
@@ -137,6 +141,48 @@ static unsigned dtype_bytes(uint8_t dtype) {
     return 1u << (dtype & 3);
 }
 
+/* The number of planes of each tile: the planes of the values, then, in a chunk on a grid, those of the corrections. */
+static unsigned coded_planes(const dz_info *info) {
+    return dtype_bytes(info->dtype) * ((info->flags & DZ_FLAG_GRID) ? 2u : 1u);
+}
+
+/*
+ * Section 5.2: the value of code c on the grid of step S and offset F, which
+ * is floor((S c + F + 2^19) / 2^20). With |c| <= 2^15 and S, F < 2^32, the sum
+ * lies between -2^47 and 2^48, and 2^52 is added before the shift, so that
+ * only a nonnegative number is shifted.
+ */
+static inline int64_t grid_value(uint32_t step, uint32_t offset, int64_t c) {
+    int64_t t = (int64_t)step * c + (int64_t)offset + GRID_ONE / 2;
+    return (int64_t)((uint64_t)(t + (INT64_C(1) << 52)) >> GRID_FRACTION_BITS) - (INT64_C(1) << 32);
+}
+
+/* A 16-bit value read as signed, without a conversion whose result the implementation defines. */
+static inline int64_t signed_16(uint16_t v) {
+    return (int64_t)v - ((v & 0x8000u) ? 65536 : 0);
+}
+
+/*
+ * Section 5.2: replaces the codes of rows first to last - 1 of a tile, which
+ * are written to out from row first, by their values: the value of each code
+ * on its column's grid plus the correction, modulo 2^16. low and high are the
+ * two planes of the tile's zigzagged corrections.
+ */
+static void apply_grid(uint16_t *out, const uint8_t *low, const uint8_t *high, size_t first, size_t last,
+                       size_t columns, const uint32_t *steps, const uint32_t *offsets) {
+    for (size_t r = first; r < last; r++) {
+        uint16_t *restrict values = out + (r - first) * columns;
+        const uint8_t *restrict lo = low + r * columns;
+        const uint8_t *restrict hi = high + r * columns;
+        for (size_t j = 0; j < columns; j++) {
+            uint16_t z = (uint16_t)(lo[j] | (unsigned)hi[j] << 8);
+            uint16_t e = (uint16_t)((z >> 1) ^ (uint16_t)(0u - (z & 1u)));
+            uint64_t value = (uint64_t)grid_value(steps[j], offsets[j], signed_16(values[j])) + e;
+            values[j] = (uint16_t)value;
+        }
+    }
+}
+
 /* The number of rows of tile t (section 4). With G = C, tile t is row block t. */
 static uint64_t tile_rows(const dz_info *info, uint64_t t) {
     return min_u64(info->block_rows, info->shape[0] - t * info->block_rows);
@@ -154,11 +200,12 @@ static int check_header(const uint8_t *chunk, size_t size, dz_info *info, size_t
     memset(info, 0, sizeof(*info));
     info->dtype = chunk[6];
     info->ndim = chunk[7];
-    uint32_t flags = read_u32(chunk + 8);
+    info->flags = read_u32(chunk + 8);
     info->block_rows = read_u32(chunk + 12);
     info->group_columns = read_u32(chunk + 16);
     uint32_t reserved = read_u32(chunk + 20);
-    if (!valid_dtype(info->dtype) || flags != 0 || reserved != 0 || info->ndim == 0 ||
+    int flags_valid = info->flags == 0 || (info->flags == DZ_FLAG_GRID && info->dtype == DZ_INT16);
+    if (!valid_dtype(info->dtype) || !flags_valid || reserved != 0 || info->ndim == 0 ||
         info->ndim > DZ_MAX_NDIM || info->block_rows == 0) {
         return DZ_ERROR_HEADER_FIELD;
     }
@@ -190,13 +237,17 @@ static int check_header(const uint8_t *chunk, size_t size, dz_info *info, size_t
         return DZ_ERROR_TILES;
     }
     info->tiles = (info->shape[0] - 1) / info->block_rows + 1;
+    if (info->flags & DZ_FLAG_GRID) {
+        /* The step and offset of each column follow the shape. C <= 2^27, so they take at most 2^30 bytes. */
+        *header_size += (size_t)(8u * info->columns);
+    }
     return DZ_OK;
 }
 
 /* Section 7, conditions 7 to 10: the directory. Sets *directory_end to the start of the payload. */
 static int check_directory(const uint8_t *chunk, size_t size, const dz_info *info, size_t header_size,
                            size_t *directory_end) {
-    unsigned planes = dtype_bytes(info->dtype);
+    unsigned planes = coded_planes(info);
     uint64_t entry_size = 1u + 5u * planes;
     uint64_t directory_size, end;
     if (mul_u64(info->tiles, entry_size, &directory_size) ||
@@ -376,11 +427,14 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
      * of acc. A tile and a row hold at most 2^27 elements, so each size is less
      * than 2^34 bytes, but the total can exceed SIZE_MAX where size_t has 32 bits.
      */
+    unsigned all_planes = coded_planes(info);
+    int grid = (info->flags & DZ_FLAG_GRID) != 0;
     uint64_t tile_elements = min_u64(info->shape[0], info->block_rows) * info->columns;
     uint64_t plane_buffer = align_up(tile_elements);
     uint64_t row_work = align_up((2 * info->columns + 4) * planes);
     uint64_t acc_size = align_up(2 * row_bytes);
-    uint64_t work_size = planes * plane_buffer + row_work + acc_size;
+    uint64_t grid_size = grid ? align_up(8 * info->columns) : 0;
+    uint64_t work_size = all_planes * plane_buffer + row_work + acc_size + grid_size;
     if (work_size > SIZE_MAX) {
         return DZ_ERROR_SIZE_LIMIT;
     }
@@ -389,17 +443,26 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
         return status;
     }
     uint8_t *work = context->work;
-    void *row = work + (size_t)(planes * plane_buffer);
-    void *acc = work + (size_t)(planes * plane_buffer + row_work);
+    void *row = work + (size_t)(all_planes * plane_buffer);
+    void *acc = work + (size_t)(all_planes * plane_buffer + row_work);
+    uint32_t *steps = (uint32_t *)(work + (size_t)(all_planes * plane_buffer + row_work + acc_size));
+    uint32_t *offsets = steps + (size_t)info->columns;
+    if (grid) {
+        const uint8_t *parameters = chunk + FIXED_HEADER_SIZE + 8u * info->ndim;
+        for (size_t j = 0; j < (size_t)info->columns; j++) {
+            steps[j] = read_u32(parameters + 8 * j);
+            offsets[j] = read_u32(parameters + 8 * j + 4);
+        }
+    }
 
-    uint64_t entry_size = 1u + 5u * planes;
+    uint64_t entry_size = 1u + 5u * all_planes;
     const uint8_t *directory = chunk + header_size;
     uint64_t end_row = first_row + row_count;
     uint64_t first_tile = first_row / info->block_rows;
     uint64_t last_tile = (end_row - 1) / info->block_rows;
     size_t offset = directory_end;
     for (uint64_t t = 0; t < first_tile; t++) {
-        for (unsigned k = 0; k < planes; k++) {
+        for (unsigned k = 0; k < all_planes; k++) {
             offset += read_u32(directory + t * entry_size + 2 + 5 * k);
         }
     }
@@ -409,8 +472,8 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
         uint64_t tile_start = t * info->block_rows;
         uint64_t rows = tile_rows(info, t);
         size_t plane_size = (size_t)(rows * info->columns);
-        const uint8_t *plane_data[8];
-        for (unsigned k = 0; k < planes; k++) {
+        const uint8_t *plane_data[16];
+        for (unsigned k = 0; k < all_planes; k++) {
             uint8_t coding = entry[1 + 5 * k];
             uint32_t length = read_u32(entry + 2 + 5 * k);
             uint8_t *buffer = work + (size_t)(k * plane_buffer);
@@ -439,6 +502,9 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
         case 4: decode_tile_32(plane_data, columns, mode, first, last, (uint32_t *)out, row, acc); break;
         default: decode_tile_64(plane_data, columns, mode, first, last, (uint64_t *)out, row, acc); break;
         }
+        if (grid) {
+            apply_grid((uint16_t *)out, plane_data[2], plane_data[3], first, last, columns, steps, offsets);
+        }
     }
     return DZ_OK;
 }
@@ -465,7 +531,7 @@ int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size, ui
 /* Encoding. */
 
 dz_encode_options dz_default_options(void) {
-    dz_encode_options options = {0, DZ_MODE_TRIAL, 1, 0};
+    dz_encode_options options = {0, DZ_MODE_TRIAL, 1, 0, 0};
     return options;
 }
 
@@ -511,7 +577,8 @@ uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *
     return (uint32_t)((shape[0] - 1) / tiles + 1);
 }
 
-size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows) {
+/* The largest size of an encoded chunk, in which the planes of the corrections are counted if grid is nonzero. */
+static size_t size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows, int grid) {
     uint64_t columns;
     if (check_shape(dtype, ndim, shape, &columns) != DZ_OK) {
         return 0;
@@ -522,16 +589,25 @@ size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape,
     if (min_u64(shape[0], block_rows) * columns > MAX_TILE_ELEMENTS) {
         return 0;
     }
+    unsigned copies = grid && dtype == DZ_INT16 ? 2u : 1u;
     uint64_t tiles = (shape[0] - 1) / block_rows + 1;
-    uint64_t directory;
-    uint64_t data = shape[0] * columns * dtype_bytes(dtype); /* fits, by check_shape */
+    uint64_t directory, data;
+    uint64_t header = FIXED_HEADER_SIZE + 8u * ndim + (copies == 2 ? 8u * columns : 0u);
     uint64_t total;
-    if (mul_u64(tiles, 1u + 5u * dtype_bytes(dtype), &directory) ||
-        add_u64(FIXED_HEADER_SIZE + 8u * ndim, directory, &total) || add_u64(total, data, &total) ||
-        total > SIZE_MAX) {
+    if (mul_u64(tiles, 1u + 5u * copies * dtype_bytes(dtype), &directory) ||
+        mul_u64(shape[0] * columns * dtype_bytes(dtype), copies, &data) ||
+        add_u64(header, directory, &total) || add_u64(total, data, &total) || total > SIZE_MAX) {
         return 0;
     }
     return (size_t)total;
+}
+
+size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows) {
+    return size_bound(dtype, ndim, shape, block_rows, 0);
+}
+
+size_t dz_encoded_size_bound_grid(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows) {
+    return size_bound(dtype, ndim, shape, block_rows, 1);
 }
 
 /* The coding and the data of each plane of one encoded tile. */
@@ -543,19 +619,11 @@ typedef struct coded_tile {
 } coded_tile;
 
 /*
- * Transforms one tile into the plane buffers, and codes each plane as section 8
- * recommends into the slots of arena, each of slot_size bytes.
+ * Codes each of planes planes of plane_size bytes as section 8 recommends, into
+ * the slots of arena, each of slot_size bytes.
  */
-static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_t columns, unsigned planes,
-                       int mode, uint8_t *const *plane_buffers, void *row, uint8_t *arena,
-                       size_t slot_size, coded_tile *coded) {
-    switch (planes) {
-    case 1: encode_tile_8(x, rows, columns, mode, plane_buffers, row); break;
-    case 2: encode_tile_16((const uint16_t *)x, rows, columns, mode, plane_buffers, row); break;
-    case 4: encode_tile_32((const uint32_t *)x, rows, columns, mode, plane_buffers, row); break;
-    default: encode_tile_64((const uint64_t *)x, rows, columns, mode, plane_buffers, row); break;
-    }
-    size_t plane_size = rows * columns;
+static int code_planes(dz_context *context, uint8_t *const *plane_buffers, unsigned planes, size_t plane_size,
+                       uint8_t *arena, size_t slot_size, coded_tile *coded) {
     coded->total = 0;
     for (unsigned k = 0; k < planes; k++) {
         const uint8_t *plane = plane_buffers[k];
@@ -586,6 +654,272 @@ static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_
         coded->total += coded->length[k];
     }
     return DZ_OK;
+}
+
+/* Transforms one tile into the plane buffers, and codes its planes with code_planes. */
+static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_t columns, unsigned planes,
+                       int mode, uint8_t *const *plane_buffers, void *row, uint8_t *arena,
+                       size_t slot_size, coded_tile *coded) {
+    switch (planes) {
+    case 1: encode_tile_8(x, rows, columns, mode, plane_buffers, row); break;
+    case 2: encode_tile_16((const uint16_t *)x, rows, columns, mode, plane_buffers, row); break;
+    case 4: encode_tile_32((const uint32_t *)x, rows, columns, mode, plane_buffers, row); break;
+    default: encode_tile_64((const uint64_t *)x, rows, columns, mode, plane_buffers, row); break;
+    }
+    return code_planes(context, plane_buffers, planes, rows * columns, arena, slot_size, coded);
+}
+
+/*
+ * Fitting a grid to each column of int16 values (section 8). The fit reads the
+ * first GRID_FIT_ROWS rows of the chunk. A column is put on a grid if a step
+ * of at least 2 and less than GRID_MAX_GAP puts at least 90% of those values
+ * on it, and otherwise gets step 2^20 and offset 0, which give each value as
+ * its own code.
+ */
+#define GRID_FIT_ROWS 4096u
+#define GRID_MAX_GAP 256u
+
+typedef struct grid_point {
+    int64_t low; /* the least offset, in units of 2^-20, whose grid holds the value at its code */
+    uint32_t count;
+} grid_point;
+
+typedef struct grid_work {
+    uint32_t *counts; /* 65536 counts, indexed by the value plus 2^15, all 0 between calls of fit_column */
+    int32_t *values;  /* the distinct values of a column, in increasing order */
+    uint32_t *weights;
+    grid_point *points;
+} grid_work;
+
+static int compare_points(const void *p, const void *q) {
+    int64_t a = ((const grid_point *)p)->low;
+    int64_t b = ((const grid_point *)q)->low;
+    return (a > b) - (a < b);
+}
+
+static double round_half_up(double x) {
+    return floor(x + 0.5);
+}
+
+/*
+ * The value u is on the grid of step S and offset F at code c if
+ * u 2^20 - 2^19 <= S c + F < u 2^20 + 2^19. With each distinct value at the
+ * code nearest to it on the grid of the given step and origin, the offset that
+ * puts the most values on the grid is the low end of the last of the windows
+ * of width 2^20 that hold the most of those intervals' low ends. Returns the
+ * number of values on the grid with that offset, and sets *offset to it.
+ */
+static uint64_t best_offset(const grid_work *w, size_t m, double origin, double step, int64_t S,
+                            int64_t *offset) {
+    for (size_t i = 0; i < m; i++) {
+        int64_t c = (int64_t)round_half_up((w->values[i] - origin) / step);
+        w->points[i].low = (int64_t)w->values[i] * GRID_ONE - GRID_ONE / 2 - S * c;
+        w->points[i].count = w->weights[i];
+    }
+    qsort(w->points, m, sizeof(grid_point), compare_points);
+    uint64_t held = 0, best = 0;
+    size_t start = 0;
+    *offset = 0;
+    for (size_t i = 0; i < m; i++) {
+        held += w->points[i].count;
+        while (w->points[start].low <= w->points[i].low - GRID_ONE) {
+            held -= w->points[start].count;
+            start++;
+        }
+        if (held > best) {
+            best = held;
+            *offset = w->points[i].low;
+        }
+    }
+    return best;
+}
+
+/*
+ * Fits the grid of column j of x, rows x columns int16 values. The step is
+ * first estimated from the gaps between the column's neighboring distinct
+ * values, then refined by a least-squares fit of the values to their codes,
+ * over a range of codes that is doubled at each pass. The offset is the one
+ * that, with the fitted step in fixed point, puts the most values on the grid.
+ * Returns 1 and sets the step and the offset if the column is on a grid.
+ */
+static int fit_column(const uint16_t *x, size_t rows, size_t columns, size_t j, const grid_work *w,
+                      uint32_t *step_out, uint32_t *offset_out) {
+    unsigned lowest = 65535, highest = 0;
+    for (size_t r = 0; r < rows; r++) {
+        unsigned v = (uint16_t)(x[r * columns + j] ^ 0x8000u);
+        w->counts[v]++;
+        lowest = v < lowest ? v : lowest;
+        highest = v > highest ? v : highest;
+    }
+    size_t m = 0, center = 0;
+    uint64_t total = 0;
+    for (unsigned v = lowest; v <= highest; v++) {
+        if (w->counts[v] != 0) {
+            w->values[m] = (int32_t)v - 32768;
+            w->weights[m] = w->counts[v];
+            total += w->counts[v];
+            if (w->weights[m] > w->weights[center]) {
+                center = m;
+            }
+            w->counts[v] = 0;
+            m++;
+        }
+    }
+    if (m < 3) {
+        return 0;
+    }
+
+    /* The most common gap, each gap weighted by the smaller count of its two values. */
+    uint64_t gaps[GRID_MAX_GAP] = {0};
+    for (size_t i = 1; i < m; i++) {
+        uint32_t gap = (uint32_t)(w->values[i] - w->values[i - 1]);
+        if (gap < GRID_MAX_GAP) {
+            gaps[gap] += w->weights[i] < w->weights[i - 1] ? w->weights[i] : w->weights[i - 1];
+        }
+    }
+    unsigned common = 1;
+    for (unsigned g = 2; g < GRID_MAX_GAP; g++) {
+        if (gaps[g] > gaps[common]) {
+            common = g;
+        }
+    }
+    if (common < 2) {
+        return 0;
+    }
+    /* The gaps of one code are the floor and the ceiling of the step, within 1 of the most common gap. */
+    double sum = 0, weight = 0;
+    for (unsigned g = common - 1; g <= common + 1 && g < GRID_MAX_GAP; g++) {
+        sum += (double)g * (double)gaps[g];
+        weight += (double)gaps[g];
+    }
+    double step = sum / weight;
+
+    /*
+     * Code 0 is the most common value. The fit widens from it, so that each
+     * pass assigns codes with a step that fits the codes nearer to it. While
+     * it widens, a value is fitted if it lies within a quarter of the step of
+     * the grid, because near code 0 the values of a step such as 12.02 are
+     * also on the grid of step 12, and only the farther values tell the two
+     * apart. Once the fit covers every value, only values within 0.6 of the
+     * grid are fitted, so that values off the grid do not move it.
+     */
+    double origin = w->values[center];
+    double reach = fmax(origin - w->values[0], w->values[m - 1] - origin);
+    double half_width = 8 * step;
+    int final_passes = 0;
+    for (int pass = 0; pass < 64 && final_passes < 3; pass++) {
+        double sw = 0, sc = 0, su = 0, scc = 0, scu = 0;
+        double tolerance = final_passes > 0 ? 0.6 : step / 4;
+        for (size_t i = 0; i < m; i++) {
+            double u = w->values[i];
+            if (fabs(u - w->values[center]) > half_width) {
+                continue;
+            }
+            double c = round_half_up((u - origin) / step);
+            if (pass > 0 && fabs(u - step * c - origin) > tolerance) {
+                continue;
+            }
+            double n = w->weights[i];
+            sw += n;
+            sc += n * c;
+            su += n * u;
+            scc += n * c * c;
+            scu += n * c * u;
+        }
+        double determinant = sw * scc - sc * sc;
+        if (determinant > 0) {
+            step = (sw * scu - sc * su) / determinant;
+            origin = (su - step * sc) / sw;
+        }
+        if (!(step >= 2 && step < GRID_MAX_GAP)) {
+            return 0;
+        }
+        if (half_width > reach + step) {
+            final_passes++;
+        } else {
+            half_width *= 2;
+        }
+    }
+
+    /*
+     * The least-squares step is refined among candidates spaced so that the
+     * farthest code moves by 0.05, within about four standard errors of the
+     * fit, which assume an error of 0.29 (that of rounding) in each distinct
+     * value. Each candidate is scored by the values that its best offset puts
+     * on the grid.
+     */
+    double farthest = 1, spread = 0;
+    for (size_t i = 0; i < m; i++) {
+        double c = round_half_up((w->values[i] - origin) / step);
+        farthest = fmax(farthest, fabs(c));
+        spread += c * c;
+    }
+    double spacing = 0.05 / farthest;
+    int candidates = (int)fmin(32, ceil(4 * 0.29 / sqrt(spread) / spacing));
+    uint64_t best = 0;
+    int64_t S = 0, F = 0;
+    /* The candidates in order of their distance from the least-squares step, so that a tie keeps the nearer. */
+    for (int i = 0; i <= 2 * candidates; i++) {
+        int k = i % 2 ? -(i + 1) / 2 : i / 2;
+        double candidate = step + k * spacing;
+        int64_t candidate_S = (int64_t)round_half_up(candidate * (double)GRID_ONE);
+        int64_t candidate_F;
+        uint64_t held = best_offset(w, m, origin, candidate, candidate_S, &candidate_F);
+        if (held > best) {
+            best = held;
+            S = candidate_S;
+            F = candidate_F;
+        }
+    }
+    if (10 * best < 9 * total) {
+        return 0;
+    }
+    /* An offset that differs by a multiple of S gives codes that differ by a constant, so F is taken modulo S. */
+    int64_t quotient = F / S - (F % S < 0 ? 1 : 0);
+    *step_out = (uint32_t)S;
+    *offset_out = (uint32_t)(F - quotient * S);
+    return 1;
+}
+
+/*
+ * Maps the int16 values of a tile, x of rows x columns, to their codes on each
+ * column's grid, and writes the zigzagged corrections to the planes low and
+ * high. inverse holds 1 / S of each column.
+ */
+static void grid_codes(const uint16_t *x, size_t rows, size_t columns, const uint32_t *steps,
+                       const uint32_t *offsets, const double *inverse, uint16_t *codes, uint8_t *low,
+                       uint8_t *high) {
+    for (size_t r = 0; r < rows; r++) {
+        const uint16_t *restrict in = x + r * columns;
+        uint16_t *restrict out = codes + r * columns;
+        uint8_t *restrict lo = low + r * columns;
+        uint8_t *restrict hi = high + r * columns;
+        for (size_t j = 0; j < columns; j++) {
+            if (steps[j] == GRID_ONE && offsets[j] == 0) {
+                out[j] = in[j];
+                lo[j] = 0;
+                hi[j] = 0;
+                continue;
+            }
+            int64_t v = signed_16(in[j]);
+            double q = ((double)v * (double)GRID_ONE - (double)offsets[j]) * inverse[j];
+            int64_t c = (int64_t)round_half_up(q);
+            c = c < -32768 ? -32768 : c > 32767 ? 32767 : c;
+            int64_t value = grid_value(steps[j], offsets[j], c);
+            if (value != v) {
+                int64_t other = value < v ? c + 1 : c - 1;
+                if (other >= -32768 && other <= 32767 && grid_value(steps[j], offsets[j], other) == v) {
+                    c = other;
+                    value = v;
+                }
+            }
+            uint16_t e = (uint16_t)(uint64_t)(v - value);
+            uint16_t z = (uint16_t)((uint16_t)(e << 1) ^ (uint16_t)(0u - (unsigned)(e >> 15)));
+            out[j] = (uint16_t)(uint64_t)c;
+            lo[j] = (uint8_t)z;
+            hi[j] = (uint8_t)(z >> 8);
+        }
+    }
 }
 
 int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t ndim, const uint64_t *shape,
@@ -619,9 +953,70 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     int mode = options->mode == DZ_MODE_TRIAL && columns == 1 ? 0 : options->mode;
     int trial = mode == DZ_MODE_TRIAL;
     unsigned planes = dtype_bytes(dtype);
+    int grid = options->grid != 0 && dtype == DZ_INT16;
     uint64_t tiles = (shape[0] - 1) / block_rows + 1;
-    size_t header_size = FIXED_HEADER_SIZE + 8u * ndim;
-    size_t entry_size = 1u + 5u * planes;
+
+    /*
+     * Workspace: a buffer for each plane, the rows of encode_tile, and an arena
+     * of coded planes for each mode that is tried. A tile and a row hold at most 2^27 elements, so each size
+     * is less than 2^35 bytes, but the total can exceed SIZE_MAX where size_t has
+     * 32 bits. With the grid, the workspace also holds the planes of the
+     * corrections and their arena, the codes of a tile, and the work of
+     * fit_column and grid_codes.
+     */
+    size_t tile_elements = (size_t)(max_rows * columns);
+    uint64_t plane_buffer = align_up(tile_elements);
+    uint64_t row_buffer = align_up((3 * columns + 4) * planes);
+    uint64_t slot_bytes = align_up(ZSTD_compressBound(tile_elements));
+    uint64_t arena_size = planes * slot_bytes;
+    uint64_t base_size = (grid ? 2u : 1u) * planes * plane_buffer + row_buffer + (trial ? 2u : 1u) * arena_size;
+    uint64_t codes_size = align_up(2 * tile_elements);
+    uint64_t parameters_size = align_up(16 * columns);
+    uint64_t fit_size = align_up(65536 * 4) * 3 + align_up(65536 * sizeof(grid_point));
+    uint64_t work_size = base_size + (grid ? arena_size + codes_size + parameters_size + fit_size : 0);
+    if (work_size > SIZE_MAX) {
+        return DZ_ERROR_SIZE_LIMIT;
+    }
+    size_t slot_size = (size_t)slot_bytes;
+    status = reserve(context, (size_t)work_size);
+    if (status != DZ_OK) {
+        return status;
+    }
+    uint8_t *work = context->work;
+    uint8_t *plane_buffers[16];
+    for (unsigned k = 0; k < (grid ? 2u : 1u) * planes; k++) {
+        plane_buffers[k] = work + (size_t)(k * plane_buffer);
+    }
+    void *row = work + (size_t)((grid ? 2u : 1u) * planes * plane_buffer);
+    uint8_t *arenas[2] = {(uint8_t *)row + (size_t)row_buffer,
+                          trial ? (uint8_t *)row + (size_t)(row_buffer + arena_size) : NULL};
+    uint8_t *correction_arena = NULL;
+    uint16_t *codes = NULL;
+    uint32_t *steps = NULL, *offsets = NULL;
+    double *inverse = NULL;
+    if (grid) {
+        correction_arena = work + (size_t)base_size;
+        codes = (uint16_t *)(correction_arena + (size_t)arena_size);
+        steps = (uint32_t *)((uint8_t *)codes + (size_t)codes_size);
+        offsets = steps + (size_t)columns;
+        inverse = (double *)(offsets + (size_t)columns);
+        uint8_t *fit = (uint8_t *)steps + (size_t)parameters_size;
+        grid_work gw = {(uint32_t *)fit, (int32_t *)(fit + align_up(65536 * 4)),
+                        (uint32_t *)(fit + 2 * align_up(65536 * 4)), (grid_point *)(fit + 3 * align_up(65536 * 4))};
+        memset(gw.counts, 0, 65536 * 4);
+        size_t fit_rows = (size_t)min_u64(shape[0], GRID_FIT_ROWS);
+        int any = 0;
+        for (size_t j = 0; j < (size_t)columns; j++) {
+            steps[j] = (uint32_t)GRID_ONE;
+            offsets[j] = 0;
+            any |= fit_column((const uint16_t *)values, fit_rows, (size_t)columns, j, &gw, &steps[j], &offsets[j]);
+            inverse[j] = 1.0 / (double)steps[j];
+        }
+        grid = any;
+    }
+
+    size_t header_size = FIXED_HEADER_SIZE + 8u * ndim + (grid ? (size_t)(8u * columns) : 0u);
+    size_t entry_size = 1u + 5u * planes * (grid ? 2u : 1u);
     /* With one-byte elements, one column and B = 1, the directory is larger than the values. */
     uint64_t directory_size, directory_end64;
     if (mul_u64(tiles, entry_size, &directory_size) || add_u64(header_size, directory_size, &directory_end64) ||
@@ -632,35 +1027,6 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     if (chunk_capacity < directory_end) {
         return DZ_ERROR_OUTPUT_TOO_SMALL;
     }
-
-    /*
-     * Workspace: a buffer for each plane, the rows of encode_tile, and an arena
-     * of coded planes for each mode that is tried. A tile and a row hold at most 2^27 elements, so each size
-     * is less than 2^35 bytes, but the total can exceed SIZE_MAX where size_t has
-     * 32 bits.
-     */
-    size_t tile_elements = (size_t)(max_rows * columns);
-    uint64_t plane_buffer = align_up(tile_elements);
-    uint64_t row_buffer = align_up((3 * columns + 4) * planes);
-    uint64_t slot_bytes = align_up(ZSTD_compressBound(tile_elements));
-    uint64_t arena_size = planes * slot_bytes;
-    uint64_t work_size = planes * plane_buffer + row_buffer + (trial ? 2u : 1u) * arena_size;
-    if (work_size > SIZE_MAX) {
-        return DZ_ERROR_SIZE_LIMIT;
-    }
-    size_t slot_size = (size_t)slot_bytes;
-    status = reserve(context, (size_t)work_size);
-    if (status != DZ_OK) {
-        return status;
-    }
-    uint8_t *work = context->work;
-    uint8_t *plane_buffers[8];
-    for (unsigned k = 0; k < planes; k++) {
-        plane_buffers[k] = work + (size_t)(k * plane_buffer);
-    }
-    void *row = work + (size_t)(planes * plane_buffer);
-    uint8_t *arenas[2] = {work + (size_t)(planes * plane_buffer + row_buffer),
-                          trial ? work + (size_t)(planes * plane_buffer + row_buffer + arena_size) : NULL};
 
     ZSTD_CCtx_reset(context->cctx, ZSTD_reset_session_and_parameters);
     if (ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_compressionLevel, options->zstd_level)) ||
@@ -676,12 +1042,19 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     out[5] = DZ_FORMAT_VERSION_MINOR;
     out[6] = dtype;
     out[7] = ndim;
-    write_le(out + 8, 0, 4);
+    write_le(out + 8, grid ? DZ_FLAG_GRID : 0, 4);
     write_le(out + 12, block_rows, 4);
     write_le(out + 16, columns, 4);
     write_le(out + 20, 0, 4);
     for (unsigned d = 0; d < ndim; d++) {
         write_le(out + FIXED_HEADER_SIZE + 8u * d, shape[d], 8);
+    }
+    if (grid) {
+        uint8_t *parameters = out + FIXED_HEADER_SIZE + 8u * ndim;
+        for (size_t j = 0; j < (size_t)columns; j++) {
+            write_le(parameters + 8 * j, steps[j], 4);
+            write_le(parameters + 8 * j + 4, offsets[j], 4);
+        }
     }
 
     const uint8_t *rows_in = values;
@@ -690,7 +1063,18 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     for (uint64_t t = 0; t < tiles; t++) {
         size_t rows = (size_t)min_u64(block_rows, shape[0] - t * block_rows);
         const uint8_t *x = rows_in + (size_t)(t * block_rows) * row_bytes;
-        coded_tile coded;
+        coded_tile coded, corrections;
+        corrections.total = 0;
+        if (grid) {
+            grid_codes((const uint16_t *)x, rows, (size_t)columns, steps, offsets, inverse, codes,
+                       plane_buffers[2], plane_buffers[3]);
+            status = code_planes(context, plane_buffers + 2, 2, rows * (size_t)columns, correction_arena,
+                                 slot_size, &corrections);
+            if (status != DZ_OK) {
+                return status;
+            }
+            x = (const uint8_t *)codes;
+        }
         if (t == 0 && trial) {
             coded_tile haar;
             status = encode_tile(context, x, rows, (size_t)columns, planes, 0, plane_buffers, row, arenas[0],
@@ -713,16 +1097,18 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
                 return status;
             }
         }
-        if (coded.total > chunk_capacity - offset) {
+        if (coded.total > chunk_capacity - offset || corrections.total > chunk_capacity - offset - coded.total) {
             return DZ_ERROR_OUTPUT_TOO_SMALL;
         }
         uint8_t *entry = out + header_size + (size_t)t * entry_size;
         entry[0] = (uint8_t)mode;
-        for (unsigned k = 0; k < planes; k++) {
-            entry[1 + 5 * k] = coded.coding[k];
-            write_le(entry + 2 + 5 * k, coded.length[k], 4);
-            memcpy(out + offset, coded.data[k], coded.length[k]);
-            offset += coded.length[k];
+        for (unsigned k = 0; k < (grid ? 2u : 1u) * planes; k++) {
+            const coded_tile *source = k < planes ? &coded : &corrections;
+            unsigned p = k % planes;
+            entry[1 + 5 * k] = source->coding[p];
+            write_le(entry + 2 + 5 * k, source->length[p], 4);
+            memcpy(out + offset, source->data[p], source->length[p]);
+            offset += source->length[p];
         }
     }
     *chunk_size = offset;

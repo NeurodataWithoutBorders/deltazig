@@ -313,7 +313,7 @@ def invalid_files(w, rng):
     # Condition 3.
     for code in (0x04, 0x08, 0x20, 0x80, 0x14):
         w.add_invalid(f"dtype_0x{code:02x}", 3, f"dtype 0x{code:02x}", base[:6] + bytes([code]) + base[7:])
-    w.add_invalid("flags_set", 3, "bit 0 of flags is set", patch(base, 8, "<I", 1))
+    w.add_invalid("flags_set", 3, "bit 1 of flags is set", patch(base, 8, "<I", 2))
     w.add_invalid("flags_high_bit", 3, "bit 31 of flags is set", patch(base, 8, "<I", 2**31))
     w.add_invalid("reserved_set", 3, "the reserved field is 1", patch(base, 20, "<I", 1))
     w.add_invalid("ndim_0", 3, "ndim is 0", base[:7] + bytes([0]) + base[8:])

@@ -29,6 +29,7 @@ class Info(ctypes.Structure):
         ("columns", ctypes.c_uint64),
         ("tiles", ctypes.c_uint64),
         ("decoded_size", ctypes.c_uint64),
+        ("flags", ctypes.c_uint32),
     ]
 
 
@@ -38,6 +39,7 @@ class EncodeOptions(ctypes.Structure):
         ("mode", ctypes.c_int),
         ("zstd_level", ctypes.c_int),
         ("zstd_checksum", ctypes.c_int),
+        ("grid", ctypes.c_int),
     ]
 
 
@@ -51,6 +53,8 @@ LIBRARY.dz_decode_rows.argtypes = [
 ]
 LIBRARY.dz_encoded_size_bound.restype = ctypes.c_size_t
 LIBRARY.dz_encoded_size_bound.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32]
+LIBRARY.dz_encoded_size_bound_grid.restype = ctypes.c_size_t
+LIBRARY.dz_encoded_size_bound_grid.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32]
 LIBRARY.dz_recommended_block_rows.restype = ctypes.c_uint32
 LIBRARY.dz_recommended_block_rows.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64)]
 LIBRARY.dz_encode.argtypes = [
@@ -81,15 +85,16 @@ def c_decode(context, chunk):
     return status, (out if status == 0 else None)
 
 
-def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0):
+def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, grid=0):
     array = np.ascontiguousarray(array.astype(array.dtype.newbyteorder("<")))
     shape = (ctypes.c_uint64 * array.ndim)(*array.shape)
     dtype_code = ref.code_from_dtype(array.dtype)
-    bound = LIBRARY.dz_encoded_size_bound(dtype_code, array.ndim, shape, block_rows)
+    bound_function = LIBRARY.dz_encoded_size_bound_grid if grid else LIBRARY.dz_encoded_size_bound
+    bound = bound_function(dtype_code, array.ndim, shape, block_rows)
     assert bound > 0
     out = ctypes.create_string_buffer(bound)
     size = ctypes.c_size_t()
-    options = EncodeOptions(block_rows, mode, level, checksum)
+    options = EncodeOptions(block_rows, mode, level, checksum, grid)
     status = LIBRARY.dz_encode(context, array.ctypes.data, dtype_code, array.ndim, shape, ctypes.byref(options), out, bound, ctypes.byref(size))
     assert status == 0, status
     return out.raw[: size.value]
@@ -286,6 +291,72 @@ def test_encode_rejects_a_decoded_size_above_2_64(context):
     out = ctypes.create_string_buffer(256)
     size = ctypes.c_size_t()
     assert LIBRARY.dz_encode(context, values, 0x12, 1, shape, None, out, len(out), ctypes.byref(size)) == -102
+
+
+def grid_recording(rng, rows=6000, columns=24, off_grid_columns=2, corrections=0.001):
+    """int16 values that Open Ephys would write: round(code x s - o) with a step s and an offset o for each column, a
+    fraction of the values moved off the grid by 1, and some columns whose values are on no grid."""
+    codes = np.rint(rng.normal(0, 8, size=(rows, columns))).astype(np.int64)
+    steps = 625 / 52 * (1 + rng.uniform(-0.002, 0.002, size=columns))
+    offsets = rng.uniform(0, 12, size=columns)
+    x = np.rint(codes * steps - offsets).astype(np.int64)
+    moved = rng.random(size=x.shape) < corrections
+    x[moved] += 1
+    x[:, :off_grid_columns] = codes[:, :off_grid_columns] + rng.integers(-40, 40, size=(rows, off_grid_columns))
+    return x.astype("<i2")
+
+
+def test_grid_round_trip(context):
+    """Section 5.2: a chunk on a grid is decoded to its values, whole and by rows, and is shorter than without the
+    grid."""
+    x = grid_recording(np.random.default_rng(5))
+    chunk = c_encode(context, x, grid=1)
+    info = Info()
+    assert LIBRARY.dz_inspect(chunk, len(chunk), ctypes.byref(info)) == 0
+    assert info.flags == 1
+    status, decoded = c_decode(context, chunk)
+    assert status == 0
+    assert np.array_equal(decoded, x)
+    for first, count in [(0, 1), (1999, 2), (2500, 3000), (5999, 1)]:
+        out = np.empty((count, x.shape[1]), dtype="<i2")
+        assert LIBRARY.dz_decode_rows(context, chunk, len(chunk), first, count, out.ctypes.data, out.nbytes, None) == 0
+        assert np.array_equal(out, x[first : first + count]), (first, count)
+    assert len(chunk) < 0.8 * len(c_encode(context, x))
+
+
+def test_grid_corrections_cover_values_off_the_grid(context):
+    """Values moved off the grid, and the extremes of int16, are kept by the corrections."""
+    x = grid_recording(np.random.default_rng(6), corrections=0.05).astype(np.int64)
+    x[100, 5] = -32768
+    x[101, 5] = 32767
+    x[102:110, 7] = 12345
+    x = x.astype("<i2")
+    chunk = c_encode(context, x, grid=1)
+    assert int.from_bytes(chunk[8:12], "little") == 1
+    status, decoded = c_decode(context, chunk)
+    assert status == 0
+    assert np.array_equal(decoded, x)
+
+
+@pytest.mark.parametrize("dtype", ["<i2", "<u2", "<i4"])
+def test_grid_without_a_grid_writes_the_chunk_without_it(context, dtype):
+    """With no column on a grid, or values other than int16, the option gives the bytes of the chunk without it."""
+    rng = np.random.default_rng(7)
+    if dtype == "<i2":
+        x = np.cumsum(rng.integers(-20, 21, size=(3000, 16)), axis=0).astype(dtype)
+    else:
+        x = grid_recording(rng, rows=3000, columns=16, off_grid_columns=0).astype(np.int64).astype(dtype)
+    assert c_encode(context, x, grid=1) == c_encode(context, x)
+
+
+def test_grid_flag_is_rejected_with_other_types():
+    """Condition 3: the grid flag with values other than int16, and any other flag, are rejected."""
+    chunk = bytearray((CONFORMANCE / "valid" / "int16_mode0.dzig").read_bytes())
+    for dtype, flags in [(0x12, 1), (0x01, 1), (0x11, 2), (0x11, 3)]:
+        changed = bytearray(chunk)
+        changed[6] = dtype
+        changed[8:12] = flags.to_bytes(4, "little")
+        assert LIBRARY.dz_inspect(bytes(changed), len(changed), None) == -3, (dtype, flags)
 
 
 def test_recommended_block_rows():

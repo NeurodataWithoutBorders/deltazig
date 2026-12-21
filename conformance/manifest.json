@@ -653,7 +653,7 @@
   {
    "name": "flags_set",
    "condition": 3,
-   "description": "bit 0 of flags is set",
+   "description": "bit 1 of flags is set",
    "chunk": "invalid/flags_set.dzig"
   },
   {
