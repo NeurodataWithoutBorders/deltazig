@@ -38,6 +38,7 @@ class EncodeOptions(ctypes.Structure):
         ("mode", ctypes.c_int),
         ("zstd_level", ctypes.c_int),
         ("zstd_checksum", ctypes.c_int),
+        ("split", ctypes.c_int),
     ]
 
 
@@ -81,7 +82,7 @@ def c_decode(context, chunk):
     return status, (out if status == 0 else None)
 
 
-def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0):
+def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, split=-1):
     array = np.ascontiguousarray(array.astype(array.dtype.newbyteorder("<")))
     shape = (ctypes.c_uint64 * array.ndim)(*array.shape)
     dtype_code = ref.code_from_dtype(array.dtype)
@@ -89,7 +90,7 @@ def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0):
     assert bound > 0
     out = ctypes.create_string_buffer(bound)
     size = ctypes.c_size_t()
-    options = EncodeOptions(block_rows, mode, level, checksum)
+    options = EncodeOptions(block_rows, mode, level, checksum, split)
     status = LIBRARY.dz_encode(context, array.ctypes.data, dtype_code, array.ndim, shape, ctypes.byref(options), out, bound, ctypes.byref(size))
     assert status == 0, status
     return out.raw[: size.value]
@@ -234,13 +235,21 @@ def test_encoder_round_trip(context, dtype):
     assert frames > 0
 
 
+def grid(rng, shape, dtype, step=12.02):
+    """Noise of a few codes, like the Neuropixels AP band, rescaled by a step that is not an integer and rounded."""
+    codes = np.round(rng.normal(0, 3, size=shape))
+    return np.round(codes * step).astype(np.int64).astype(dtype)
+
+
 def test_encoder_follows_section_8(context):
     """With the default options, the C encoder writes the directory that the reference encoder writes."""
     rng = np.random.default_rng(8)
-    for shape, dtype in [((5000, 384), "int16"), ((3000, 16), "int16"), ((100_000,), "int16"), ((200, 32), "int32")]:
+    splits = set()
+    for shape, dtype in [((5000, 384), "int16"), ((3000, 16), "int16"), ((100_000,), "int16"), ((200, 32), "int32"), ((300, 16), "uint64")]:
         array = generate_conformance.recording(rng, shape, dtype)
         noise = rng.integers(-(2**15), 2**15, size=shape).astype(dtype)
-        for data in (array, noise):
+        wideband = generate_conformance.recording(rng, shape, dtype, step=400)
+        for data in (array, noise, wideband, grid(rng, shape, dtype)):
             c_chunk = c_encode(context, data)
             r_chunk = ref.encode(data)
             c_header = ref.parse_header(c_chunk)
@@ -249,7 +258,25 @@ def test_encoder_follows_section_8(context):
             c_entries = ref.parse_directory(c_chunk, c_header)
             r_entries = ref.parse_directory(r_chunk, r_header)
             assert [e.mode for e in c_entries] == [e.mode for e in r_entries]
+            assert [e.split for e in c_entries] == [e.split for e in r_entries]
             assert [e.codings for e in c_entries] == [e.codings for e in r_entries]
+            splits |= {e.split for e in c_entries}
+    assert len(splits) > 3, splits
+
+
+def test_split_trial_refuses_a_split_that_lengthens_the_first_tile(context):
+    """
+    On values on a grid, in mode 0, the rule splits the first tile, and the split makes it longer,
+    so the trial of section 8 (DZ_SPLIT_TRIAL) encodes the chunk as DZ_SPLIT_NONE does, and
+    DZ_SPLIT_RULE, which uses the rule without the trial, gives a longer chunk.
+    """
+    data = grid(np.random.default_rng(12), (6000, 64), "int16")
+    trial = c_encode(context, data, mode=0, split=-1)
+    rule = c_encode(context, data, mode=0, split=1)
+    assert {e.split for e in ref.parse_directory(trial, ref.parse_header(trial))} == {0}
+    assert ref.parse_directory(rule, ref.parse_header(rule))[0].split > 0
+    assert len(rule) > len(trial)
+    assert trial == c_encode(context, data, mode=0, split=0)
 
 
 def test_encoder_uses_the_zstd_level(context):
@@ -332,7 +359,7 @@ def zstd_frames(chunk):
     header = ref.parse_header(chunk)
     frames = []
     for entry in ref.parse_directory(chunk, header):
-        offset = entry.offset
+        offset = entry.offset + entry.low_length
         for coding, length in zip(entry.codings, entry.lengths):
             if coding == ref.CODING_ZSTD:
                 frames.append(chunk[offset : offset + length])

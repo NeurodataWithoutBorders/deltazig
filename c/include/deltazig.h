@@ -38,6 +38,11 @@ extern "C" {
 #define DZ_MODE_HAAR 1
 #define DZ_MODE_TRIAL (-1)
 
+/* Uses of the split of SPEC.md section 5, step 4: none, the rule of section 8 for every tile, or its trial. */
+#define DZ_SPLIT_NONE 0
+#define DZ_SPLIT_RULE 1
+#define DZ_SPLIT_TRIAL (-1)
+
 /*
  * Status codes. The codes -1 to -11 are the conditions of SPEC.md section 7,
  * in order: a chunk that must be rejected gives the code of the first
@@ -123,17 +128,18 @@ int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size,
 
 /*
  * The encoder's choices (SPEC.md section 8). Options set to zero give mode
- * DZ_MODE_DIFFERENCE and libzstd's default level, so a caller starts from
- * dz_default_options() for the recommended choices.
+ * DZ_MODE_DIFFERENCE, no split and libzstd's default level, so a caller
+ * starts from dz_default_options() for the recommended choices.
  */
 typedef struct dz_encode_options {
     uint32_t block_rows; /* B, or 0 for the value of SPEC.md section 8 */
     int mode;            /* DZ_MODE_DIFFERENCE, DZ_MODE_HAAR or DZ_MODE_TRIAL */
     int zstd_level;      /* passed to libzstd; 0 is libzstd's default level */
     int zstd_checksum;   /* nonzero to write the content checksum of each frame */
+    int split;           /* DZ_SPLIT_NONE, DZ_SPLIT_RULE or DZ_SPLIT_TRIAL */
 } dz_encode_options;
 
-/* Options as SPEC.md section 8 recommends: B by its rule, the trial, zstd level 1, no checksum. */
+/* Options as SPEC.md section 8 recommends: B by its rule, the trials of the mode and the split, zstd level 1, no checksum. */
 dz_encode_options dz_default_options(void);
 
 /*

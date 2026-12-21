@@ -6,7 +6,7 @@
 import deltazig_reference
 
 array = deltazig_reference.decode(chunk)  # raises DecodeError, whose .condition is the number of the condition of section 7
-chunk = deltazig_reference.encode(array)  # B, the mode and the plane coding of section 8
+chunk = deltazig_reference.encode(array)  # B, the mode, the split and the plane coding of section 8
 ```
 
 - `generate_conformance.py` writes the test files in `conformance/`.

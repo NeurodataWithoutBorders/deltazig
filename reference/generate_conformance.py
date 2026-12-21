@@ -32,6 +32,12 @@ DTYPES = ["uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "int6
 LARGE_TILE_SHAPE = (2**20, 128)
 
 
+def encode(array, **options):
+    """The reference encoder, with s = 0 for every tile unless a split is given, for the files that test other features."""
+    options.setdefault("split", 0)
+    return ref.encode(array, **options)
+
+
 def recording(rng, shape, dtype, step=40):
     """A random walk shared by all columns plus a random walk of each column, like a recording."""
     rows = shape[0]
@@ -205,52 +211,52 @@ def valid_files(w, rng):
     for dtype in DTYPES:
         array = recording(rng, (300, 5), dtype)
         for mode in ref.MODES:
-            chunk = ref.encode(array, block_rows=128, mode=mode)
+            chunk = encode(array, block_rows=128, mode=mode)
             w.add_valid(f"{dtype}_mode{mode}", f"{dtype}, mode {mode}, 300 rows of 5 columns in tiles of 128, 128 and 44 rows", array, chunk)
         array = extremes(rng, (200, 7), dtype)
         for mode in ref.MODES:
-            chunk = ref.encode(array, block_rows=64, mode=mode)
+            chunk = encode(array, block_rows=64, mode=mode)
             w.add_valid(f"{dtype}_extremes_mode{mode}", f"{dtype}, mode {mode}, mostly the extreme values of the type", array, chunk)
 
     for columns in list(range(1, 34)) + [383, 384, 385]:
         array = recording(rng, (150, columns), "int16")
-        chunk = ref.encode(array, block_rows=100, mode=1)
+        chunk = encode(array, block_rows=100, mode=1)
         w.add_valid(f"int16_columns{columns}_mode1", f"int16, mode 1, {columns} columns", array, chunk)
     array = recording(rng, (150, 384), "int16")
-    w.add_valid("int16_columns384_mode0", "int16, mode 0, 384 columns", array, ref.encode(array, block_rows=100, mode=0))
+    w.add_valid("int16_columns384_mode0", "int16, mode 0, 384 columns", array, encode(array, block_rows=100, mode=0))
 
     array = recording(rng, (1000,), "int16")
     for mode in ref.MODES:
-        w.add_valid(f"int16_1d_mode{mode}", f"a 1-dimensional chunk, mode {mode}", array, ref.encode(array, block_rows=300, mode=mode))
+        w.add_valid(f"int16_1d_mode{mode}", f"a 1-dimensional chunk, mode {mode}", array, encode(array, block_rows=300, mode=mode))
     array = recording(rng, (120, 4, 6), "int16")
-    w.add_valid("int16_3d_mode1", "a 3-dimensional chunk of shape (120, 4, 6), mode 1, so a row has 24 columns", array, ref.encode(array, block_rows=50, mode=1))
+    w.add_valid("int16_3d_mode1", "a 3-dimensional chunk of shape (120, 4, 6), mode 1, so a row has 24 columns", array, encode(array, block_rows=50, mode=1))
 
     array = recording(rng, (50, 8), "int16")
-    w.add_valid("block_rows_above_n0", "B = 1000, greater than n0 = 50", array, ref.encode(array, block_rows=1000, mode=1))
-    w.add_valid("block_rows_1", "B = 1, so every row is a tile and is stored without a time difference", array, ref.encode(array, block_rows=1, mode=1))
+    w.add_valid("block_rows_above_n0", "B = 1000, greater than n0 = 50", array, encode(array, block_rows=1000, mode=1))
+    w.add_valid("block_rows_1", "B = 1, so every row is a tile and is stored without a time difference", array, encode(array, block_rows=1, mode=1))
     w.add_valid("one_element", "a chunk of one element", np.array([-12345], dtype="int16"), ref.encode(np.array([-12345], dtype="int16")))
 
     array = recording(rng, (300, 16), "int16")
-    w.add_valid("mixed_modes", "tiles in modes 0, 1 and 0", array, ref.encode(array, block_rows=100, mode=[0, 1, 0]))
-    w.add_valid("recommended_settings", "B and the mode chosen as section 8 recommends", array, ref.encode(array))
+    w.add_valid("mixed_modes", "tiles in modes 0, 1 and 0", array, encode(array, block_rows=100, mode=[0, 1, 0]))
+    w.add_valid("recommended_settings", "B, the mode and the split chosen as section 8 recommends", array, ref.encode(array))
 
     array = recording(rng, (300, 16), "int32", step=8)
-    chunk = ref.encode(array, block_rows=100, mode=1)
+    chunk = encode(array, block_rows=100, mode=1)
     entry = ref.parse_directory(chunk, ref.parse_header(chunk))[0]
     assert entry.codings == [ref.CODING_ZSTD, ref.CODING_ZSTD, ref.CODING_ZERO, ref.CODING_ZERO], entry.codings
     w.add_valid("zstd_and_zero_planes", "int32 with small differences, so planes 2 and 3 are zero planes", array, chunk)
 
     array = recording(rng, (300, 16), "int16")
     stored = coder_with({p: (lambda plane: (ref.CODING_STORED, plane)) for p in range(6)})
-    w.add_valid("stored_planes", "every plane stored, though zstd would make most of them shorter", array, ref.encode(array, block_rows=100, mode=1, code_plane=stored))
+    w.add_valid("stored_planes", "every plane stored, though zstd would make most of them shorter", array, encode(array, block_rows=100, mode=1, code_plane=stored))
     noise = rng.integers(-(2**15), 2**15, size=(300, 16), dtype="int16")
-    chunk = ref.encode(noise, block_rows=100, mode=0)
+    chunk = encode(noise, block_rows=100, mode=0)
     entry = ref.parse_directory(chunk, ref.parse_header(chunk))[0]
     assert ref.CODING_STORED in entry.codings, entry.codings
     w.add_valid("stored_by_recommendation", "uniform noise, whose planes zstd does not make shorter", noise, chunk)
-    w.add_valid("zstd_checksum", "zstd frames with content checksums", array, ref.encode(array, block_rows=100, mode=1, code_plane=coder_with({}, checksum=True)))
+    w.add_valid("zstd_checksum", "zstd frames with content checksums", array, encode(array, block_rows=100, mode=1, code_plane=coder_with({}, checksum=True)))
     constant = np.full((300, 16), 7, dtype="int16")
-    w.add_valid("constant", "a constant array, whose high planes are zero planes and whose later tiles are all zero", constant, ref.encode(constant, block_rows=100, mode=1))
+    w.add_valid("constant", "a constant array, whose high planes are zero planes and whose later tiles are all zero", constant, encode(constant, block_rows=100, mode=1))
 
     small = recording(rng, (10, 3), "int16")  # planes of 30 bytes
     frames = {
@@ -271,27 +277,65 @@ def valid_files(w, rng):
     }
     for name, options in frames.items():
         coder = lambda plane, options=options: (ref.CODING_ZSTD, zstd_frame(plane, **options))
-        chunk = ref.encode(small, block_rows=10, mode=1, code_plane=coder)
+        chunk = encode(small, block_rows=10, mode=1, code_plane=coder)
         w.add_valid(name, descriptions[name], small, chunk)
     two_byte = recording(rng, (100, 4), "int16")  # planes of 400 bytes
     coder = lambda plane: (ref.CODING_ZSTD, zstd_frame(plane, content_size_bytes=2))
-    w.add_valid("zstd_raw_content_size_2_bytes", "zstd frames whose content size takes 2 bytes, stored as the size minus 256", two_byte, ref.encode(two_byte, block_rows=100, mode=0, code_plane=coder))
+    w.add_valid("zstd_raw_content_size_2_bytes", "zstd frames whose content size takes 2 bytes, stored as the size minus 256", two_byte, encode(two_byte, block_rows=100, mode=0, code_plane=coder))
 
     large = large_tile_array()
     rule = {"rule": "index_mod_251", "dtype": "uint8", "shape": list(LARGE_TILE_SHAPE)}
-    chunk = ref.encode(large, block_rows=LARGE_TILE_SHAPE[0], mode=1)
+    chunk = encode(large, block_rows=LARGE_TILE_SHAPE[0], mode=1)
     w.add_valid("tile_2_27", "one tile of exactly 2^27 elements, mode 1", large, chunk, rule=rule)
 
     # The arrays below are not drawn from rng, so that the files above do not change.
     coder = lambda plane: (ref.CODING_ZSTD, zstd_frame(plane, unused_bit=True))
-    w.add_valid("zstd_raw_unused_bit", "zstd frames whose Unused_Bit is set, which RFC 8878 (section 3.1.1.1.1.3) says a decoder does not interpret", small, ref.encode(small, block_rows=10, mode=1, code_plane=coder))
+    w.add_valid("zstd_raw_unused_bit", "zstd frames whose Unused_Bit is set, which RFC 8878 (section 3.1.1.1.1.3) says a decoder does not interpret", small, encode(small, block_rows=10, mode=1, code_plane=coder))
     many = (np.arange(6 * 3, dtype=np.int16) * 37 % 101 - 50).reshape((6,) + (1,) * 30 + (3,))
-    w.add_valid("ndim_32", "a chunk of 32 dimensions, the most that section 6.1 allows, of shape (6, 1, ..., 1, 3)", many, ref.encode(many, block_rows=4, mode=1))
+    w.add_valid("ndim_32", "a chunk of 32 dimensions, the most that section 6.1 allows, of shape (6, 1, ..., 1, 3)", many, encode(many, block_rows=4, mode=1))
+    split_files(w, np.random.default_rng(SEED + 1))
+
+
+def split_files(w, rng):
+    """Valid files of the split (section 5, step 4), from a generator of their own, so that the files above do not change."""
+    for dtype in DTYPES:
+        array = recording(rng, (37, 5), dtype, step=400)  # 185 values, not a multiple of 8
+        for s in range(1, 8):
+            chunk = encode(array, block_rows=37, mode=s % 2, split=s)
+            w.add_valid(f"{dtype}_split{s}", f"{dtype}, split {s}, mode {s % 2}, one tile of 185 values", array, chunk)
+    array = recording(rng, (300, 16), "int16", step=400)
+    w.add_valid("mixed_splits", "tiles with splits 0, 3 and 7, in modes 1, 0 and 1", array, encode(array, block_rows=100, mode=[1, 0, 1], split=[0, 3, 7]))
+    chunk = ref.encode(array, block_rows=100)
+    assert {entry.split for entry in ref.parse_directory(chunk, ref.parse_header(chunk))} - {0}, "the rule chose no split"
+    w.add_valid("recommended_split", "B, the mode and the split chosen as section 8 recommends, for differences of a few hundred", array, chunk)
+
+    wide = recording(rng, (300, 16), "int32", step=400)
+    chunk = encode(wide, block_rows=100, mode=0, split=5)
+    entry = ref.parse_directory(chunk, ref.parse_header(chunk))[0]
+    assert entry.codings[2:] == [ref.CODING_ZERO, ref.CODING_ZERO], entry.codings
+    w.add_valid("split_zero_planes", "int32, split 5, whose planes 2 and 3 are zero planes", wide, chunk)
+    stored = coder_with({p: (lambda plane: (ref.CODING_STORED, plane)) for p in range(6)})
+    w.add_valid("split_stored_planes", "int16, split 4, every plane stored", array, encode(array, block_rows=100, mode=1, split=4, code_plane=stored))
+
+    def high_bits_set(plane):
+        """Plane 1 of an int16 tile with split 3, stored with its 3 high bits set, which the decoder discards."""
+        assert not any(byte & 0xE0 for byte in plane)
+        return ref.CODING_STORED, bytes(byte | 0xE0 for byte in plane)
+
+    coder = coder_with({1: high_bits_set, 3: high_bits_set, 5: high_bits_set})
+    w.add_valid("split_discarded_bits_set", "int16, split 3, with the 3 high bits of every high part set in a stored plane 1, which the shift discards", array, encode(array, block_rows=100, mode=0, split=3, code_plane=coder))
+
+    odd = recording(rng, (37, 5), "int16", step=400)
+    chunk = bytearray(encode(odd, block_rows=37, mode=0, split=3))  # 555 bits of low bits, in 70 bytes
+    entry = ref.parse_directory(bytes(chunk), ref.parse_header(bytes(chunk)))[0]
+    assert entry.low_length == 70 and chunk[entry.offset + 69] >> 3 == 0
+    chunk[entry.offset + 69] |= 0b1111_1000
+    w.add_valid("split_unused_bits_set", "int16, split 3, 185 values, with the 5 unused bits of the last byte of the low bits set", odd, bytes(chunk))
 
 
 def invalid_files(w, rng):
     array = recording(rng, (300, 16), "int16")
-    base = ref.encode(array, block_rows=100, mode=1)
+    base = encode(array, block_rows=100, mode=1)
     header = ref.parse_header(base)
     entries = ref.parse_directory(base, header)
     entry_size = 1 + 5 * 2
@@ -350,7 +394,11 @@ def invalid_files(w, rng):
         return start if plane is None else start + 1 + 5 * plane
 
     w.add_invalid("mode_2", 8, "tile 1 has mode 2, which is reserved", patch(base, entry_offset(1), "<B", 2))
-    w.add_invalid("mode_255", 8, "tile 2 has mode 255", patch(base, entry_offset(2), "<B", 255))
+    w.add_invalid("mode_255", 8, "tile 2 has the transform byte 255", patch(base, entry_offset(2), "<B", 255))
+    assert [entry.split for entry in entries] == [0, 0, 0]
+    w.add_invalid("transform_bit_5", 8, "tile 1 has the transform byte 0x21: mode 1, split 0 and bit 5 set", patch(base, entry_offset(1), "<B", 0x21))
+    w.add_invalid("transform_bit_7", 8, "tile 1 has the transform byte 0x81: mode 1, split 0 and bit 7 set", patch(base, entry_offset(1), "<B", 0x81))
+    w.add_invalid("mode_3_split_7", 8, "tile 0 has the transform byte 0x1F: mode 3, which is reserved, and split 7", patch(base, entry_offset(0), "<B", 0x1F))
     w.add_invalid("coding_3", 8, "plane 1 of tile 0 has coding 3", patch(base, entry_offset(0, 1), "<B", 3))
     later = patch(base, entry_offset(0, 0), "<B", ref.CODING_STORED)  # tile 0 now breaks condition 9
     w.add_invalid("coding_unknown_after_bad_length", 8, "plane 1 of tile 2 has coding 9, and tile 0 has a stored plane of the wrong length, which condition 8 precedes", patch(later, entry_offset(2, 1), "<B", 9))
@@ -358,13 +406,13 @@ def invalid_files(w, rng):
     # Condition 9.
     w.add_invalid("stored_length_wrong", 9, "plane 0 of tile 0 is labeled stored, with the length of its zstd frame", later)
     zero_plane = recording(rng, (300, 16), "int32", step=8)
-    zero_chunk = ref.encode(zero_plane, block_rows=100, mode=1)
+    zero_chunk = encode(zero_plane, block_rows=100, mode=1)
     zero_header = ref.parse_header(zero_chunk)
     zero_entry = zero_header.size + 1 + 5 * 3
     extended = zero_chunk + b"\x00"
     w.add_invalid("zero_plane_length_1", 9, "plane 3 of tile 0 is a zero plane of length 1, and the payload has 1 more byte", patch(extended, zero_entry + 1, "<I", 1))
     stored_coder = coder_with({p: (lambda plane: (ref.CODING_STORED, plane)) for p in range(6)})
-    stored = ref.encode(array, block_rows=100, mode=1, code_plane=stored_coder)
+    stored = encode(array, block_rows=100, mode=1, code_plane=stored_coder)
     w.add_invalid("stored_length_short", 9, "stored plane 0 of tile 2 has length R x Ct - 1, and the payload is 1 byte shorter", patch(stored[:-1], entry_offset(2, 0) + 1, "<I", 1599))
     w.add_invalid("stored_length_short_payload_unchanged", 9, "stored plane 0 of tile 2 has length R x Ct - 1 and the payload is unchanged, so the plane lengths also do not add up to the payload (condition 10)", patch(stored, entry_offset(2, 0) + 1, "<I", 1599))
 
@@ -372,13 +420,17 @@ def invalid_files(w, rng):
     w.add_invalid("payload_extra_byte", 10, "one byte after the last plane", base + b"\x00")
     w.add_invalid("payload_short", 10, "the last byte of the payload is missing", base[:-1])
     w.add_invalid("payload_empty", 10, "the payload is missing", base[:directory_end])
+    w.add_invalid("split_without_low_bits", 10, "tile 1 has split 3 in its transform byte, and the payload holds no low bits for it, so it is 600 bytes short", patch(base, entry_offset(1), "<B", 1 + 4 * 3))
+    with_low = encode(array, block_rows=100, mode=1, split=[0, 2, 0])
+    w.add_invalid("low_bits_without_split", 10, "tile 1 was encoded with split 2 and its transform byte has split 0, so 400 bytes of low bits are left over", patch(with_low, entry_offset(1), "<B", 1))
+    w.add_invalid("split_low_bits_short", 10, "tile 1 has split 2, and the last byte of the payload is missing", with_low[:-1])
 
     # Condition 11. Plane 1 of tile 0 is replaced by other data, and its length in the directory is set to match.
     small = recording(rng, (10, 3), "int16")  # planes of 30 bytes
 
     def bad_plane(name, description, make_data, plane_number=1, tile_rows=10):
         coder = coder_with({plane_number: lambda plane: (ref.CODING_ZSTD, make_data(plane))})
-        w.add_invalid(name, 11, description, ref.encode(small, block_rows=tile_rows, mode=1, code_plane=coder))
+        w.add_invalid(name, 11, description, encode(small, block_rows=tile_rows, mode=1, code_plane=coder))
 
     level1 = lambda plane, **kw: zstandard.ZstdCompressor(level=1, **kw).compress(plane)
     bad_plane("zstd_empty", "a zstd plane of length 0", lambda plane: b"")
@@ -411,7 +463,7 @@ def invalid_files(w, rng):
     assert (corrupt[block] >> 1) & 0b11 == 2 and corrupt[block + 3] & 0b11 == 2
     corrupt[block + 3] |= 0b11
     coder = coder_with({0: lambda plane: (ref.CODING_ZSTD, bytes(corrupt))})
-    w.add_invalid("zstd_treeless_first_block", 11, "a frame whose first block has Treeless literals, with no earlier Huffman table", ref.encode(noisy, block_rows=1000, mode=0, code_plane=coder))
+    w.add_invalid("zstd_treeless_first_block", 11, "a frame whose first block has Treeless literals, with no earlier Huffman table", encode(noisy, block_rows=1000, mode=0, code_plane=coder))
 
     # Sums and products that a decoder computing in 32 bits would get wrong (section 7).
     zstd_planes = [(t, k) for t, entry in enumerate(entries) for k, coding in enumerate(entry.codings) if coding == ref.CODING_ZSTD]

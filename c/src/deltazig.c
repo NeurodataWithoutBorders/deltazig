@@ -75,9 +75,9 @@ const char *dz_status_string(int status) {
     case DZ_ERROR_SHAPE: return "a dimension is 0, or the number of elements or the decoded size exceeds 2^64 - 1";
     case DZ_ERROR_TILES: return "group_columns differs from C, or a tile has more than 2^27 elements";
     case DZ_ERROR_DIRECTORY: return "the header and the directory exceed 2^64 - 1 bytes, or the chunk is shorter than them";
-    case DZ_ERROR_UNKNOWN_MODE_OR_CODING: return "a mode or a plane coding is not known";
+    case DZ_ERROR_UNKNOWN_MODE_OR_CODING: return "a mode or a plane coding is not known, or a reserved bit of a transform byte is set";
     case DZ_ERROR_PLANE_LENGTH: return "a stored or zero plane has the wrong length";
-    case DZ_ERROR_PAYLOAD_LENGTH: return "the sum of the plane lengths differs from the length of the payload";
+    case DZ_ERROR_PAYLOAD_LENGTH: return "the sum of the lengths of the low bits and the planes differs from the length of the payload";
     case DZ_ERROR_ZSTD_PLANE: return "a zstd plane is not valid";
     case DZ_ERROR_OUTPUT_TOO_SMALL: return "the output buffer is too small";
     case DZ_ERROR_ALLOCATION: return "memory could not be allocated";
@@ -140,6 +140,100 @@ static unsigned dtype_bytes(uint8_t dtype) {
 /* The number of rows of tile t (section 4). With G = C, tile t is row block t. */
 static uint64_t tile_rows(const dz_info *info, uint64_t t) {
     return min_u64(info->block_rows, info->shape[0] - t * info->block_rows);
+}
+
+/* The fields of a transform byte (section 6.2), and the length of the low bits of n values (section 6.3). */
+static int transform_mode(uint8_t transform) {
+    return transform & 3;
+}
+
+static unsigned transform_split(uint8_t transform) {
+    return (transform >> 2) & 7u;
+}
+
+static uint64_t low_bits_length(uint64_t n, unsigned split) {
+    return (n * split + 7) / 8; /* n <= 2^27 */
+}
+
+/*
+ * Section 6.3: the low split bits of each of n bytes of plane 0, packed with
+ * value i at bit i * split. Groups of 8 values take split bytes, written from
+ * a 64-bit integer in little-endian byte order.
+ */
+static void pack_low_bits(const uint8_t *restrict plane, size_t n, unsigned split, uint8_t *restrict out) {
+    const unsigned mask = (1u << split) - 1;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t bits = 0;
+        for (unsigned j = 0; j < 8; j++) {
+            bits |= (uint64_t)(plane[i + j] & mask) << (j * split);
+        }
+        memcpy(out, &bits, split);
+        out += split;
+    }
+    if (i < n) {
+        uint64_t bits = 0;
+        for (unsigned j = 0; i + j < n; j++) {
+            bits |= (uint64_t)(plane[i + j] & mask) << (j * split);
+        }
+        memcpy(out, &bits, ((n - i) * split + 7) / 8);
+    }
+}
+
+/*
+ * Section 5, step 4, on the byte planes of a tile of n values: packs the low
+ * bits into low, and replaces the planes of z by those of h = z >>> split.
+ * Byte k of h takes the high bits of byte k of z and the low bits of byte
+ * k + 1, so the planes are rewritten from plane 0 up.
+ */
+static void split_planes(uint8_t *const *planes, unsigned count, size_t n, unsigned split, uint8_t *low) {
+    pack_low_bits(planes[0], n, split, low);
+    for (unsigned k = 0; k + 1 < count; k++) {
+        uint8_t *restrict plane = planes[k];
+        const uint8_t *restrict above = planes[k + 1];
+        for (size_t i = 0; i < n; i++) {
+            plane[i] = (uint8_t)((plane[i] >> split) | (above[i] << (8 - split)));
+        }
+    }
+    uint8_t *top = planes[count - 1];
+    for (size_t i = 0; i < n; i++) {
+        top[i] = (uint8_t)(top[i] >> split);
+    }
+}
+
+/*
+ * The inverse of split_planes: replaces the planes of h by those of
+ * z = ((h << split) mod 2^w) OR l, with l read from the packed low bits.
+ * Byte k of z takes the low bits of byte k of h and the high bits of byte
+ * k - 1, so the planes are rewritten from the top down. The bits that the
+ * shift moves out of the top plane are discarded.
+ */
+static void merge_planes(uint8_t *const *planes, unsigned count, size_t n, unsigned split, const uint8_t *low) {
+    for (unsigned k = count - 1; k >= 1; k--) {
+        uint8_t *restrict plane = planes[k];
+        const uint8_t *restrict below = planes[k - 1];
+        for (size_t i = 0; i < n; i++) {
+            plane[i] = (uint8_t)((plane[i] << split) | (below[i] >> (8 - split)));
+        }
+    }
+    const unsigned mask = (1u << split) - 1;
+    uint8_t *restrict plane = planes[0];
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t bits = 0;
+        memcpy(&bits, low, split);
+        low += split;
+        for (unsigned j = 0; j < 8; j++) {
+            plane[i + j] = (uint8_t)(((unsigned)plane[i + j] << split) | (unsigned)((bits >> (j * split)) & mask));
+        }
+    }
+    if (i < n) {
+        uint64_t bits = 0;
+        memcpy(&bits, low, ((n - i) * split + 7) / 8);
+        for (unsigned j = 0; i + j < n; j++) {
+            plane[i + j] = (uint8_t)(((unsigned)plane[i + j] << split) | (unsigned)((bits >> (j * split)) & mask));
+        }
+    }
 }
 
 /* Section 7, conditions 1 to 6: the header. */
@@ -207,7 +301,7 @@ static int check_directory(const uint8_t *chunk, size_t size, const dz_info *inf
     const uint8_t *directory = chunk + header_size;
     for (uint64_t t = 0; t < info->tiles; t++) {
         const uint8_t *entry = directory + t * entry_size;
-        if (entry[0] > 1) {
+        if (transform_mode(entry[0]) > 1 || (entry[0] >> 5) != 0) {
             return DZ_ERROR_UNKNOWN_MODE_OR_CODING;
         }
         for (unsigned k = 0; k < planes; k++) {
@@ -230,6 +324,9 @@ static int check_directory(const uint8_t *chunk, size_t size, const dz_info *inf
     uint64_t total = 0;
     for (uint64_t t = 0; t < info->tiles; t++) {
         const uint8_t *entry = directory + t * entry_size;
+        if (add_u64(total, low_bits_length(tile_rows(info, t) * info->columns, transform_split(entry[0])), &total)) {
+            return DZ_ERROR_PAYLOAD_LENGTH;
+        }
         for (unsigned k = 0; k < planes; k++) {
             if (add_u64(total, read_u32(entry + 2 + 5 * k), &total)) {
                 return DZ_ERROR_PAYLOAD_LENGTH;
@@ -398,24 +495,35 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
     uint64_t first_tile = first_row / info->block_rows;
     uint64_t last_tile = (end_row - 1) / info->block_rows;
     size_t offset = directory_end;
+    /* check_directory has checked that the low bits and the planes of every tile end within the chunk. */
     for (uint64_t t = 0; t < first_tile; t++) {
+        const uint8_t *entry = directory + t * entry_size;
+        offset += (size_t)low_bits_length(tile_rows(info, t) * info->columns, transform_split(entry[0]));
         for (unsigned k = 0; k < planes; k++) {
-            offset += read_u32(directory + t * entry_size + 2 + 5 * k);
+            offset += read_u32(entry + 2 + 5 * k);
         }
     }
     for (uint64_t t = first_tile; t <= last_tile; t++) {
         const uint8_t *entry = directory + t * entry_size;
-        int mode = entry[0];
+        int mode = transform_mode(entry[0]);
+        unsigned split = transform_split(entry[0]);
         uint64_t tile_start = t * info->block_rows;
         uint64_t rows = tile_rows(info, t);
         size_t plane_size = (size_t)(rows * info->columns);
+        const uint8_t *low = chunk + offset;
+        offset += (size_t)low_bits_length(plane_size, split);
         const uint8_t *plane_data[8];
+        uint8_t *buffers[8];
         for (unsigned k = 0; k < planes; k++) {
             uint8_t coding = entry[1 + 5 * k];
             uint32_t length = read_u32(entry + 2 + 5 * k);
             uint8_t *buffer = work + (size_t)(k * plane_buffer);
-            if (coding == CODING_STORED) {
+            buffers[k] = buffer;
+            if (coding == CODING_STORED && split == 0) {
                 plane_data[k] = chunk + offset;
+            } else if (coding == CODING_STORED) {
+                memcpy(buffer, chunk + offset, plane_size);
+                plane_data[k] = buffer;
             } else if (coding == CODING_ZERO) {
                 memset(buffer, 0, plane_size);
                 plane_data[k] = buffer;
@@ -427,6 +535,10 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
                 plane_data[k] = buffer;
             }
             offset += length;
+        }
+        if (split != 0) {
+            /* Every plane is now in its buffer. */
+            merge_planes(buffers, planes, plane_size, split, low);
         }
         /* first and last are at most rows, which is at most 2^27. */
         size_t first = (size_t)(first_row > tile_start ? first_row - tile_start : 0);
@@ -465,7 +577,7 @@ int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size, ui
 /* Encoding. */
 
 dz_encode_options dz_default_options(void) {
-    dz_encode_options options = {0, DZ_MODE_TRIAL, 1, 0};
+    dz_encode_options options = {0, DZ_MODE_TRIAL, 1, 0, DZ_SPLIT_TRIAL};
     return options;
 }
 
@@ -534,29 +646,126 @@ size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape,
     return (size_t)total;
 }
 
-/* The coding and the data of each plane of one encoded tile. */
+/* The split, the low bits, and the coding and the data of each plane of one encoded tile. */
 typedef struct coded_tile {
+    unsigned split;
+    size_t low_length;
+    const uint8_t *low;
     uint8_t coding[8];
     size_t length[8];
     const uint8_t *data[8];
     uint64_t total;
 } coded_tile;
 
-/*
- * Transforms one tile into the plane buffers, and codes each plane as section 8
- * recommends into the slots of arena, each of slot_size bytes.
- */
-static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_t columns, unsigned planes,
-                       int mode, uint8_t *const *plane_buffers, void *row, uint8_t *arena,
-                       size_t slot_size, coded_tile *coded) {
+/* Section 5, steps 1 to 3: transforms one tile into the plane buffers, as the byte planes of z. */
+static void transform_tile(const uint8_t *x, size_t rows, size_t columns, unsigned planes, int mode,
+                           uint8_t *const *plane_buffers, void *row) {
     switch (planes) {
     case 1: encode_tile_8(x, rows, columns, mode, plane_buffers, row); break;
     case 2: encode_tile_16((const uint16_t *)x, rows, columns, mode, plane_buffers, row); break;
     case 4: encode_tile_32((const uint32_t *)x, rows, columns, mode, plane_buffers, row); break;
     default: encode_tile_64((const uint64_t *)x, rows, columns, mode, plane_buffers, row); break;
     }
-    size_t plane_size = rows * columns;
-    coded->total = 0;
+}
+
+/*
+ * The number of the n values of a tile with z >>> split >= 256, from the byte
+ * planes of z: those whose byte 1 is at least 2^split, or whose higher bytes
+ * are not all 0.
+ */
+static size_t count_above(uint8_t *const *planes, unsigned count, size_t n, unsigned split) {
+    const uint8_t *restrict plane1 = planes[1];
+    const unsigned threshold = 1u << split;
+    size_t above = 0;
+    if (count == 2) {
+        /* Blocks of 4096 values, whose counts fit in 16 bits, so that the compiler can count 16 values at once. */
+        for (size_t start = 0; start < n; start += 4096) {
+            size_t end = n - start < 4096 ? n : start + 4096;
+            uint16_t block = 0;
+            for (size_t i = start; i < end; i++) {
+                block = (uint16_t)(block + (plane1[i] >= threshold));
+            }
+            above += block;
+        }
+        return above;
+    }
+    for (size_t i = 0; i < n; i++) {
+        unsigned upper = 0;
+        for (unsigned k = 2; k < count; k++) {
+            upper |= planes[k][i];
+        }
+        above += upper != 0 || plane1[i] >= threshold;
+    }
+    return above;
+}
+
+/*
+ * The split that section 8 recommends for a tile of n values, from the byte
+ * planes of z, before the limit on the tile's length. The counts of the second
+ * step are taken from four histograms of interleaved values, so that
+ * consecutive increments of the same count do not wait for each other.
+ */
+static unsigned recommended_split(uint8_t *const *planes, unsigned count, size_t n) {
+    if (count == 1) {
+        return 0;
+    }
+    unsigned split = 0;
+    while (split < 7 && 100 * (uint64_t)count_above(planes, count, n, split) > n) {
+        split++;
+    }
+    if (split == 0) {
+        return 0;
+    }
+    uint32_t histograms[4][128] = {{0}}; /* n <= 2^27 */
+    const uint8_t *restrict plane0 = planes[0];
+    const unsigned mask = (1u << split) - 1;
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        histograms[0][plane0[i] & mask]++;
+        histograms[1][plane0[i + 1] & mask]++;
+        histograms[2][plane0[i + 2] & mask]++;
+        histograms[3][plane0[i + 3] & mask]++;
+    }
+    for (; i < n; i++) {
+        histograms[0][plane0[i] & mask]++;
+    }
+    uint64_t low[128];
+    for (unsigned v = 0; v < 128; v++) {
+        low[v] = (uint64_t)histograms[0][v] + histograms[1][v] + histograms[2][v] + histograms[3][v];
+    }
+    /* n <= 2^27, so n^2 <= 2^54, and 2^s times the sum of squares is at most 2^7 n^2. */
+    uint64_t n2 = (uint64_t)n * n;
+    for (; split > 0; split--) {
+        uint64_t squares = 0;
+        for (unsigned u = 0; u < (1u << split); u++) {
+            uint64_t c = 0;
+            for (unsigned v = u; v <= mask; v += 1u << split) {
+                c += low[v];
+            }
+            squares += c * c;
+        }
+        if ((squares << split) <= n2 + n2 / 8) {
+            break;
+        }
+    }
+    return split;
+}
+
+/*
+ * Section 5, step 4, and section 6.3: splits the planes of z in the plane
+ * buffers, if split is not 0, and codes the low bits and each plane as
+ * section 8 recommends into the slots of arena, each of slot_size bytes. The
+ * low bits take slot planes.
+ */
+static int code_tile(dz_context *context, uint8_t *const *plane_buffers, size_t plane_size, unsigned planes,
+                     unsigned split, uint8_t *arena, size_t slot_size, coded_tile *coded) {
+    coded->split = split;
+    coded->low = arena + planes * slot_size;
+    coded->low_length = (size_t)low_bits_length(plane_size, split);
+    if (split != 0) {
+        split_planes(plane_buffers, planes, plane_size, split, arena + planes * slot_size);
+    }
+    coded->total = coded->low_length;
     for (unsigned k = 0; k < planes; k++) {
         const uint8_t *plane = plane_buffers[k];
         uint8_t *slot = arena + k * slot_size;
@@ -588,6 +797,25 @@ static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_
     return DZ_OK;
 }
 
+/*
+ * Transforms and codes one tile in the given mode, with s = 0, or with the
+ * split of section 8's rule if use_rule is set. A tile that the split makes
+ * longer than its values is encoded with s = 0 (section 8).
+ */
+static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_t columns, unsigned planes,
+                       int mode, int use_rule, uint8_t *const *plane_buffers, void *row, uint8_t *arena,
+                       size_t slot_size, coded_tile *coded) {
+    size_t plane_size = rows * columns;
+    transform_tile(x, rows, columns, planes, mode, plane_buffers, row);
+    unsigned split = use_rule ? recommended_split(plane_buffers, planes, plane_size) : 0;
+    int status = code_tile(context, plane_buffers, plane_size, planes, split, arena, slot_size, coded);
+    if (status == DZ_OK && split != 0 && coded->total > (uint64_t)plane_size * planes) {
+        transform_tile(x, rows, columns, planes, mode, plane_buffers, row);
+        status = code_tile(context, plane_buffers, plane_size, planes, 0, arena, slot_size, coded);
+    }
+    return status;
+}
+
 int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t ndim, const uint64_t *shape,
               const dz_encode_options *options, void *chunk, size_t chunk_capacity, size_t *chunk_size) {
     dz_encode_options defaults = dz_default_options();
@@ -596,7 +824,8 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         options = &defaults;
     }
     if (context == NULL || values == NULL || chunk == NULL || chunk_size == NULL ||
-        (options->mode != DZ_MODE_TRIAL && options->mode != 0 && options->mode != 1)) {
+        (options->mode != DZ_MODE_TRIAL && options->mode != 0 && options->mode != 1) ||
+        (options->split != DZ_SPLIT_TRIAL && options->split != DZ_SPLIT_NONE && options->split != DZ_SPLIT_RULE)) {
         return DZ_ERROR_ARGUMENT;
     }
     int status = check_shape(dtype, ndim, shape, &columns);
@@ -619,6 +848,9 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     int mode = options->mode == DZ_MODE_TRIAL && columns == 1 ? 0 : options->mode;
     int trial = mode == DZ_MODE_TRIAL;
     unsigned planes = dtype_bytes(dtype);
+    /* With one byte plane, the rule gives s = 0, so the trial of the split would compare a tile with itself. */
+    int use_rule = options->split == DZ_SPLIT_RULE;
+    int split_trial = options->split == DZ_SPLIT_TRIAL && planes > 1;
     uint64_t tiles = (shape[0] - 1) / block_rows + 1;
     size_t header_size = FIXED_HEADER_SIZE + 8u * ndim;
     size_t entry_size = 1u + 5u * planes;
@@ -635,16 +867,19 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
 
     /*
      * Workspace: a buffer for each plane, the rows of encode_tile, and an arena
-     * of coded planes for each mode that is tried. A tile and a row hold at most 2^27 elements, so each size
-     * is less than 2^35 bytes, but the total can exceed SIZE_MAX where size_t has
-     * 32 bits.
+     * of the coded planes and the low bits of a tile, twice for the trials of
+     * the first tile, which keep the shorter tile so far in one arena and code
+     * the next candidate in the other. A tile and a row hold at most 2^27
+     * elements, so each size is less than 2^36 bytes, but the total can exceed
+     * SIZE_MAX where size_t has 32 bits.
      */
     size_t tile_elements = (size_t)(max_rows * columns);
     uint64_t plane_buffer = align_up(tile_elements);
     uint64_t row_buffer = align_up((3 * columns + 4) * planes);
     uint64_t slot_bytes = align_up(ZSTD_compressBound(tile_elements));
-    uint64_t arena_size = planes * slot_bytes;
-    uint64_t work_size = planes * plane_buffer + row_buffer + (trial ? 2u : 1u) * arena_size;
+    uint64_t arena_size = (planes + 1) * slot_bytes;
+    unsigned arena_count = trial || split_trial ? 2u : 1u;
+    uint64_t work_size = planes * plane_buffer + row_buffer + arena_count * arena_size;
     if (work_size > SIZE_MAX) {
         return DZ_ERROR_SIZE_LIMIT;
     }
@@ -660,7 +895,7 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     }
     void *row = work + (size_t)(planes * plane_buffer);
     uint8_t *arenas[2] = {work + (size_t)(planes * plane_buffer + row_buffer),
-                          trial ? work + (size_t)(planes * plane_buffer + row_buffer + arena_size) : NULL};
+                          arena_count == 2 ? work + (size_t)(planes * plane_buffer + row_buffer + arena_size) : NULL};
 
     ZSTD_CCtx_reset(context->cctx, ZSTD_reset_session_and_parameters);
     if (ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_compressionLevel, options->zstd_level)) ||
@@ -691,23 +926,51 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         size_t rows = (size_t)min_u64(block_rows, shape[0] - t * block_rows);
         const uint8_t *x = rows_in + (size_t)(t * block_rows) * row_bytes;
         coded_tile coded;
-        if (t == 0 && trial) {
-            coded_tile haar;
-            status = encode_tile(context, x, rows, (size_t)columns, planes, 0, plane_buffers, row, arenas[0],
-                                 slot_size, &coded);
-            if (status == DZ_OK) {
-                status = encode_tile(context, x, rows, (size_t)columns, planes, 1, plane_buffers, row,
+        if (t == 0 && arena_count == 2) {
+            /* The trials of section 8: arenas[kept] holds the tile that is kept so far. */
+            int kept = 0;
+            status = encode_tile(context, x, rows, (size_t)columns, planes, trial ? 0 : mode, 0, plane_buffers,
+                                 row, arenas[0], slot_size, &coded);
+            if (status == DZ_OK && trial) {
+                coded_tile haar;
+                status = encode_tile(context, x, rows, (size_t)columns, planes, 1, 0, plane_buffers, row,
                                      arenas[1], slot_size, &haar);
+                mode = status == DZ_OK && haar.total < coded.total ? 1 : 0;
+                if (mode == 1) {
+                    coded = haar;
+                    kept = 1;
+                }
+            }
+            if (status == DZ_OK && split_trial) {
+                /*
+                 * The rule's tile is the kept tile if the rule gives s = 0, or
+                 * if the split makes the tile longer than its values, and then
+                 * the rule is used for the chunk without coding the tile again.
+                 */
+                size_t plane_size = rows * (size_t)columns;
+                /* code_tile with s = 0 leaves the planes unchanged, so they hold the last mode that was tried. */
+                if (!(trial && mode == 1)) {
+                    transform_tile(x, rows, (size_t)columns, planes, mode, plane_buffers, row);
+                }
+                unsigned split = recommended_split(plane_buffers, planes, plane_size);
+                use_rule = 1;
+                if (split != 0) {
+                    coded_tile with_rule;
+                    status = code_tile(context, plane_buffers, plane_size, planes, split, arenas[1 - kept],
+                                       slot_size, &with_rule);
+                    if (status == DZ_OK && with_rule.total <= (uint64_t)plane_size * planes) {
+                        use_rule = with_rule.total <= coded.total;
+                        if (use_rule) {
+                            coded = with_rule;
+                        }
+                    }
+                }
             }
             if (status != DZ_OK) {
                 return status;
             }
-            mode = haar.total < coded.total ? 1 : 0;
-            if (mode == 1) {
-                coded = haar;
-            }
         } else {
-            status = encode_tile(context, x, rows, (size_t)columns, planes, mode, plane_buffers, row,
+            status = encode_tile(context, x, rows, (size_t)columns, planes, mode, use_rule, plane_buffers, row,
                                  arenas[0], slot_size, &coded);
             if (status != DZ_OK) {
                 return status;
@@ -717,7 +980,9 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
             return DZ_ERROR_OUTPUT_TOO_SMALL;
         }
         uint8_t *entry = out + header_size + (size_t)t * entry_size;
-        entry[0] = (uint8_t)mode;
+        entry[0] = (uint8_t)((unsigned)mode + 4 * coded.split);
+        memcpy(out + offset, coded.low, coded.low_length);
+        offset += coded.low_length;
         for (unsigned k = 0; k < planes; k++) {
             entry[1 + 5 * k] = coded.coding[k];
             write_le(entry + 2 + 5 * k, coded.length[k], 4);
