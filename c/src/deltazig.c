@@ -709,6 +709,7 @@ typedef struct grid_point {
 
 typedef struct grid_work {
     uint32_t *counts; /* 65536 counts, indexed by the value plus 2^15, all 0 between calls of fit_column */
+    uint64_t *seen;   /* 1024 words, with bit v set if counts[v] is not 0, all 0 between calls of fit_column */
     int32_t *values;  /* the distinct values of a column, in increasing order */
     uint32_t *weights;
     int32_t *codes;   /* the code of each distinct value */
@@ -719,6 +720,15 @@ typedef struct grid_work {
     uint32_t *lower;     /* and of the lower hull */
     size_t upper_size, lower_size;
 } grid_work;
+
+/* The index of the lowest set bit of a nonzero word, from the de Bruijn sequence 0x03f79d71b4cb0a89. */
+static unsigned lowest_bit(uint64_t bits) {
+    static const uint8_t index[64] = {
+        0,  1,  48, 2,  57, 49, 28, 3,  61, 58, 50, 42, 38, 29, 17, 4,  62, 55, 59, 36, 53, 51,
+        43, 22, 45, 39, 33, 30, 24, 18, 12, 5,  63, 47, 56, 27, 60, 41, 37, 16, 54, 35, 52, 21,
+        44, 32, 23, 11, 46, 26, 40, 15, 34, 20, 31, 10, 25, 14, 19, 9,  13, 8,  7,  6};
+    return index[((bits & (~bits + 1)) * UINT64_C(0x03f79d71b4cb0a89)) >> 58];
+}
 
 /* The z component of (b - a) x (c - a), for points (code, value 2^20). */
 static int64_t cross(const grid_work *w, uint32_t a, uint32_t b, uint32_t c) {
@@ -894,13 +904,17 @@ static int fit_column(const uint16_t *x, size_t rows, size_t row_step, size_t co
     for (size_t r = 0; r < rows; r++) {
         unsigned v = (uint16_t)(x[r * row_step * columns + j] ^ 0x8000u);
         w->counts[v]++;
+        w->seen[v >> 6] |= UINT64_C(1) << (v & 63);
         lowest = v < lowest ? v : lowest;
         highest = v > highest ? v : highest;
     }
     size_t m = 0, center = 0;
     uint64_t total = 0;
-    for (unsigned v = lowest; v <= highest; v++) {
-        if (w->counts[v] != 0) {
+    for (unsigned word = lowest >> 6; word <= highest >> 6; word++) {
+        uint64_t bits = w->seen[word];
+        w->seen[word] = 0;
+        for (; bits != 0; bits &= bits - 1) {
+            unsigned v = word * 64 + lowest_bit(bits);
             w->values[m] = (int32_t)v - 32768;
             w->weights[m] = w->counts[v];
             total += w->counts[v];
@@ -950,27 +964,35 @@ static int fit_column(const uint16_t *x, size_t rows, size_t row_step, size_t co
      * only the farther values, whose distance from the grid of step 12 can be
      * well above 0.5, tell the two apart.
      */
-    double origin = w->values[center];
+    const int32_t middle = w->values[center];
+    double origin = middle;
     double reach = fmax(origin - w->values[0], w->values[m - 1] - origin);
     double half_width = 8 * step;
+    /* The values within half_width of the median are values[first] to values[last - 1]. */
+    size_t first = center, last = center + 1;
     for (;;) {
-        size_t inside = 0;
-        for (size_t i = 0; i < m; i++) {
-            inside += fabs(w->values[i] - origin) <= half_width;
+        while (first > 0 && middle - w->values[first - 1] <= half_width) {
+            first--;
         }
-        if (inside >= 16 || half_width > reach) {
+        while (last < m && w->values[last] - middle <= half_width) {
+            last++;
+        }
+        if (last - first >= 16 || half_width > reach) {
             break;
         }
         half_width *= 2;
     }
     int final_passes = 0;
     for (int pass = 0; pass < 64 && final_passes < 2; pass++) {
+        while (first > 0 && middle - w->values[first - 1] <= half_width) {
+            first--;
+        }
+        while (last < m && w->values[last] - middle <= half_width) {
+            last++;
+        }
         double sw = 0, sc = 0, su = 0, scc = 0, scu = 0;
-        for (size_t i = 0; i < m; i++) {
+        for (size_t i = first; i < last; i++) {
             double u = w->values[i];
-            if (fabs(u - w->values[center]) > half_width) {
-                continue;
-            }
             double c = round_half_up((u - origin) / step);
             if (pass > 0 && fabs(u - step * c - origin) > step / 4) {
                 continue;
@@ -1150,7 +1172,8 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     uint64_t base_size = (grid ? 2u : 1u) * planes * plane_buffer + row_buffer + (trial ? 2u : 1u) * arena_size;
     uint64_t codes_size = align_up(2 * tile_elements);
     uint64_t parameters_size = align_up(40 * columns); /* steps, offsets, and the four factors of grid_codes */
-    uint64_t fit_size = align_up(65536 * 4) * 6 + align_up(65536) + 2 * align_up(65536 * sizeof(grid_point));
+    uint64_t fit_size = align_up(65536 * 4) * 6 + align_up(65536) + align_up(8192) +
+                        2 * align_up(65536 * sizeof(grid_point));
     uint64_t work_size = base_size + (grid ? arena_size + codes_size + parameters_size + fit_size : 0);
     if (work_size > SIZE_MAX) {
         return DZ_ERROR_SIZE_LIMIT;
@@ -1179,7 +1202,7 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         offsets = steps + (size_t)columns;
         factors = (double *)(offsets + (size_t)columns);
         uint8_t *fit = (uint8_t *)steps + (size_t)parameters_size;
-        /* Six arrays of 65536 4-byte elements, the flags, and the two arrays of points. */
+        /* Six arrays of 65536 4-byte elements, the flags, the bits of the values seen, and the two arrays of points. */
         size_t part = (size_t)align_up(65536 * 4);
         size_t point_part = (size_t)align_up(65536 * sizeof(grid_point));
         grid_work gw;
@@ -1190,11 +1213,13 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         gw.upper = (uint32_t *)(fit + 4 * part);
         gw.lower = (uint32_t *)(fit + 5 * part);
         gw.fitted = fit + 6 * part;
-        gw.points = (grid_point *)(fit + 6 * part + (size_t)align_up(65536));
+        gw.seen = (uint64_t *)(fit + 6 * part + (size_t)align_up(65536));
+        gw.points = (grid_point *)((uint8_t *)gw.seen + (size_t)align_up(8192));
         gw.scratch = (grid_point *)((uint8_t *)gw.points + point_part);
         gw.upper_size = 0;
         gw.lower_size = 0;
         memset(gw.counts, 0, 65536 * 4);
+        memset(gw.seen, 0, 8192);
         size_t fit_rows = (size_t)min_u64(shape[0], GRID_FIT_ROWS);
         size_t row_step = (size_t)(shape[0] / fit_rows);
         int any = 0;
