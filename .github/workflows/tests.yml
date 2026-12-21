@@ -40,6 +40,7 @@ jobs:
         run: |
           make -C c fuzz
           c/build-asan/mutate 200000 1 conformance/valid/*.dzig conformance/invalid/*.dzig
+          c/build-asan/mutate_encode 20000 1 c/fuzz/encode_seeds/*.bin
 
   linux-zstd-1-6:
     # libzstd 1.6.0, the version in zstandard 0.26.0, which the reference decoder uses.

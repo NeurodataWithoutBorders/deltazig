@@ -8,8 +8,8 @@ make test       # the test files, and comparisons with the reference decoder (Py
 make size-limit CC="gcc -m32"   # build/size_limit, which checks that DZ_ERROR_SIZE_LIMIT is returned in a 32-bit build for a workspace of more than 4 GiB
 make conformance CC="gcc -m32"  # build/run_conformance, which decodes the test files with no Python, in any build that make can run
 make asan       # the library built with AddressSanitizer and UndefinedBehaviorSanitizer, in build-asan/
-make fuzz       # build-asan/mutate ITERATIONS SEED FILE..., which passes mutated test files to the fuzz target
-make libfuzzer FUZZ_CC=$(brew --prefix llvm)/bin/clang   # build-fuzz/decode_fuzzer, with libFuzzer
+make fuzz       # build-asan/mutate ITERATIONS SEED FILE..., which passes mutated test files to the decoder's fuzz target, and build-asan/mutate_encode, the same for the encoder's (seeds in fuzz/encode_seeds/)
+make libfuzzer FUZZ_CC=$(brew --prefix llvm)/bin/clang   # build-fuzz/decode_fuzzer and build-fuzz/encode_fuzzer, with libFuzzer
 ```
 
 The tests load the shared library with ctypes. To run them against the sanitizer build on macOS, preload the AddressSanitizer runtime:
