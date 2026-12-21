@@ -39,15 +39,18 @@ extern "C" {
 #define DZ_MODE_TRIAL (-1)
 
 /*
- * Choices of the grid of SPEC.md section 5.2 for int16 values. With
- * DZ_GRID_TRIAL, the first tile is encoded with and without the grid, in the
- * mode chosen for the tile with the grid, and the grid is used if it gives the
- * shorter chunk, judged from that tile. With
- * DZ_GRID_ALWAYS, the grid is used if any column is on one.
+ * Choices of the ranks of SPEC.md section 5.2 for int16 values. With
+ * DZ_RANKS_TRIAL, the first tile is encoded with and without the ranks, in the
+ * mode chosen for the tile of ranks, and the ranks are used if they give the
+ * shorter chunk, judged from that tile and the length of the tables. With
+ * DZ_RANKS_ALWAYS, the ranks are used for every chunk of int16 values with at
+ * most DZ_RANKS_MAX_COLUMNS columns. Chunks with more columns are encoded
+ * without the ranks, because the encoder keeps up to 16 KiB of work for each column.
  */
-#define DZ_GRID_NONE 0
-#define DZ_GRID_TRIAL 1
-#define DZ_GRID_ALWAYS 2
+#define DZ_RANKS_NONE 0
+#define DZ_RANKS_TRIAL 1
+#define DZ_RANKS_ALWAYS 2
+#define DZ_RANKS_MAX_COLUMNS 4096
 
 /*
  * Status codes. The codes -1 to -11 are the conditions of SPEC.md section 7,
@@ -87,15 +90,15 @@ typedef struct dz_info {
     uint64_t columns;      /* C, the number of elements of a row */
     uint64_t tiles;        /* T, the number of tiles */
     uint64_t decoded_size; /* the size of the decoded chunk in bytes */
-    uint32_t flags;        /* the flags field of the header, such as DZ_FLAG_GRID */
+    uint32_t flags;        /* the flags field of the header, such as DZ_FLAG_RANKS */
+    uint64_t table_entries; /* with DZ_FLAG_RANKS, the number of entries of the tables, otherwise 0 */
 } dz_info;
 
 /*
- * Flag of the header: the chunk holds int16 values as codes on a grid of each
- * column, with a step and an offset for each column and a plane of corrections
- * (SPEC.md section 5.2, an experiment).
+ * Flag of the header: the chunk holds int16 values as their ranks in a table
+ * of each column's distinct values (SPEC.md section 5.2, an experiment).
  */
-#define DZ_FLAG_GRID 1u
+#define DZ_FLAG_RANKS 1u
 
 typedef struct dz_context dz_context;
 
@@ -150,7 +153,7 @@ typedef struct dz_encode_options {
     int mode;            /* DZ_MODE_DIFFERENCE, DZ_MODE_HAAR or DZ_MODE_TRIAL */
     int zstd_level;      /* passed to libzstd; 0 is libzstd's default level */
     int zstd_checksum;   /* nonzero to write the content checksum of each frame */
-    int grid;            /* DZ_GRID_NONE, DZ_GRID_TRIAL or DZ_GRID_ALWAYS (DZ_FLAG_GRID) */
+    int ranks;           /* DZ_RANKS_NONE, DZ_RANKS_TRIAL or DZ_RANKS_ALWAYS (DZ_FLAG_RANKS) */
 } dz_encode_options;
 
 /* Options as SPEC.md section 8 recommends: B by its rule, the trial, zstd level 1, no checksum. */
@@ -170,8 +173,8 @@ uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *
  */
 size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows);
 
-/* The largest size of an encoded chunk with the option grid set, or 0 as dz_encoded_size_bound gives it. */
-size_t dz_encoded_size_bound_grid(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows);
+/* The largest size of an encoded chunk with the option ranks set, or 0 as dz_encoded_size_bound gives it. */
+size_t dz_encoded_size_bound_ranks(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows);
 
 /*
  * Encodes the values of a chunk of the given type and shape. The encoded

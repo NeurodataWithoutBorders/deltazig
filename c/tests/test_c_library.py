@@ -8,6 +8,7 @@ import pathlib
 
 import numpy as np
 import pytest
+import zstandard
 
 import deltazig_reference as ref
 import generate_conformance
@@ -30,6 +31,7 @@ class Info(ctypes.Structure):
         ("tiles", ctypes.c_uint64),
         ("decoded_size", ctypes.c_uint64),
         ("flags", ctypes.c_uint32),
+        ("table_entries", ctypes.c_uint64),
     ]
 
 
@@ -39,7 +41,7 @@ class EncodeOptions(ctypes.Structure):
         ("mode", ctypes.c_int),
         ("zstd_level", ctypes.c_int),
         ("zstd_checksum", ctypes.c_int),
-        ("grid", ctypes.c_int),
+        ("ranks", ctypes.c_int),
     ]
 
 
@@ -53,8 +55,8 @@ LIBRARY.dz_decode_rows.argtypes = [
 ]
 LIBRARY.dz_encoded_size_bound.restype = ctypes.c_size_t
 LIBRARY.dz_encoded_size_bound.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32]
-LIBRARY.dz_encoded_size_bound_grid.restype = ctypes.c_size_t
-LIBRARY.dz_encoded_size_bound_grid.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32]
+LIBRARY.dz_encoded_size_bound_ranks.restype = ctypes.c_size_t
+LIBRARY.dz_encoded_size_bound_ranks.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32]
 LIBRARY.dz_recommended_block_rows.restype = ctypes.c_uint32
 LIBRARY.dz_recommended_block_rows.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64)]
 LIBRARY.dz_encode.argtypes = [
@@ -85,16 +87,16 @@ def c_decode(context, chunk):
     return status, (out if status == 0 else None)
 
 
-def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, grid=0):
+def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, ranks=0):
     array = np.ascontiguousarray(array.astype(array.dtype.newbyteorder("<")))
     shape = (ctypes.c_uint64 * array.ndim)(*array.shape)
     dtype_code = ref.code_from_dtype(array.dtype)
-    bound_function = LIBRARY.dz_encoded_size_bound_grid if grid else LIBRARY.dz_encoded_size_bound
+    bound_function = LIBRARY.dz_encoded_size_bound_ranks if ranks else LIBRARY.dz_encoded_size_bound
     bound = bound_function(dtype_code, array.ndim, shape, block_rows)
     assert bound > 0
     out = ctypes.create_string_buffer(bound)
     size = ctypes.c_size_t()
-    options = EncodeOptions(block_rows, mode, level, checksum, grid)
+    options = EncodeOptions(block_rows, mode, level, checksum, ranks)
     status = LIBRARY.dz_encode(context, array.ctypes.data, dtype_code, array.ndim, shape, ctypes.byref(options), out, bound, ctypes.byref(size))
     assert status == 0, status
     return out.raw[: size.value]
@@ -293,27 +295,34 @@ def test_encode_rejects_a_decoded_size_above_2_64(context):
     assert LIBRARY.dz_encode(context, values, 0x12, 1, shape, None, out, len(out), ctypes.byref(size)) == -102
 
 
-def grid_recording(rng, rows=6000, columns=24, off_grid_columns=2, corrections=0.001):
-    """int16 values that Open Ephys would write: round(code x s - o) with a step s and an offset o for each column, a
-    fraction of the values moved off the grid by 1, and some columns whose values are on no grid."""
-    codes = np.rint(rng.normal(0, 8, size=(rows, columns))).astype(np.int64)
+def open_ephys_recording(rng, rows=6000, columns=24):
+    """int16 values that Open Ephys would write: each column's codes times its step, rounded, or truncated toward
+    zero in the last four columns, with the extremes of int16 in the first column."""
+    codes = np.rint(rng.normal(0, 8, size=(rows, columns)))
     steps = 625 / 52 * (1 + rng.uniform(-0.002, 0.002, size=columns))
-    offsets = rng.uniform(0, 12, size=columns)
-    x = np.rint(codes * steps - offsets).astype(np.int64)
-    moved = rng.random(size=x.shape) < corrections
-    x[moved] += 1
-    x[:, :off_grid_columns] = codes[:, :off_grid_columns] + rng.integers(-40, 40, size=(rows, off_grid_columns))
+    x = np.rint(codes * steps - 5).astype(np.int64)
+    x[:, -4:] = np.trunc(codes[:, -4:] * steps[-4:] - 5)
+    x[::500, 0] = -32768
+    x[1::500, 0] = 32767
     return x.astype("<i2")
 
 
-def test_grid_round_trip(context):
-    """Section 5.2: a chunk on a grid is decoded to its values, whole and by rows, and is shorter than without the
-    grid."""
-    x = grid_recording(np.random.default_rng(5))
-    chunk = c_encode(context, x, grid=1)
+def ranks_layout(chunk):
+    """The offset of the number of entries of the tables, and the number of entries and the frame's length."""
+    base = 24 + 8 * chunk[7]
+    entries, length = np.frombuffer(chunk[base : base + 16], dtype="<u8")
+    return base, int(entries), int(length)
+
+
+def test_ranks_round_trip(context):
+    """Section 5.2: a chunk with the ranks is decoded to its values, whole and by rows, and is shorter than without
+    the ranks."""
+    x = open_ephys_recording(np.random.default_rng(5))
+    chunk = c_encode(context, x, ranks=1)
     info = Info()
     assert LIBRARY.dz_inspect(chunk, len(chunk), ctypes.byref(info)) == 0
     assert info.flags == 1
+    assert info.table_entries == sum(len(np.unique(x[:, j])) for j in range(x.shape[1]))
     status, decoded = c_decode(context, chunk)
     assert status == 0
     assert np.array_equal(decoded, x)
@@ -324,98 +333,102 @@ def test_grid_round_trip(context):
     assert len(chunk) < 0.8 * len(c_encode(context, x))
 
 
-def test_grid_corrections_cover_values_off_the_grid(context):
-    """Values moved off the grid, and the extremes of int16, are kept by the corrections."""
-    x = grid_recording(np.random.default_rng(6), corrections=0.05).astype(np.int64)
-    x[100, 5] = -32768
-    x[101, 5] = 32767
-    x[102:110, 7] = 12345
-    x = x.astype("<i2")
-    chunk = c_encode(context, x, grid=2)
-    assert int.from_bytes(chunk[8:12], "little") == 1
+def test_ranks_of_every_int16_value_and_of_one_value(context):
+    """A column holding every int16 value has a table of 65,536 entries, whose count minus 1 takes all 16 bits and
+    whose codes wrap around modulo 2^16, and a constant column has a table of one entry."""
+    rng = np.random.default_rng(11)
+    x = np.stack([rng.permutation(np.arange(-32768, 32768)), np.full(65536, 7)], axis=1).astype("<i2")
+    chunk = c_encode(context, x, ranks=2)
+    info = Info()
+    assert LIBRARY.dz_inspect(chunk, len(chunk), ctypes.byref(info)) == 0
+    assert info.flags == 1 and info.table_entries == 65537
     status, decoded = c_decode(context, chunk)
     assert status == 0
     assert np.array_equal(decoded, x)
 
 
 @pytest.mark.parametrize("dtype", ["<i2", "<u2", "<i4"])
-def test_grid_without_a_grid_writes_the_chunk_without_it(context, dtype):
-    """With no column on a grid, or values other than int16, the option gives the bytes of the chunk without it."""
+def test_ranks_trial_writes_the_chunk_without_them_if_they_do_not_shorten_it(context, dtype):
+    """Values that change by 1 take every value between their least and greatest, so their ranks differ from them by
+    a constant, and the tables only lengthen the chunk: DZ_RANKS_TRIAL then gives the bytes of the chunk without the
+    ranks, and DZ_RANKS_ALWAYS writes them. Values other than int16 are never written with the ranks."""
     rng = np.random.default_rng(7)
+    x = (np.cumsum(rng.choice([-1, 1], size=(3000, 16)), axis=0) + 1000).astype(dtype)
+    assert c_encode(context, x, ranks=1) == c_encode(context, x)
+    always = c_encode(context, x, ranks=2)
     if dtype == "<i2":
-        x = np.cumsum(rng.integers(-20, 21, size=(3000, 16)), axis=0).astype(dtype)
+        assert int.from_bytes(always[8:12], "little") == 1
+        status, decoded = c_decode(context, always)
+        assert status == 0
+        assert np.array_equal(decoded, x)
     else:
-        x = grid_recording(rng, rows=3000, columns=16, off_grid_columns=0).astype(np.int64).astype(dtype)
-    assert c_encode(context, x, grid=1) == c_encode(context, x)
+        assert always == c_encode(context, x)
 
 
-def test_grid_trial_writes_the_chunk_without_the_grid_if_it_is_shorter(context):
-    """With DZ_GRID_TRIAL, a chunk whose first tile is shorter without the grid is written without it, and
-    DZ_GRID_ALWAYS writes it with the grid. The columns share a signal, which the Haar mode removes, and the grid of
-    step 2 of every other column halves those columns' codes, so the codes of neighboring columns no longer cancel."""
-    rng = np.random.default_rng(8)
-    x = rng.normal(0, 500, size=(4000, 1)) + rng.normal(0, 2, size=(4000, 16))
-    x[:, ::2] = 2 * np.round(x[:, ::2] / 2)
-    x = np.round(x).astype("<i2")
-    trial = c_encode(context, x, grid=1)
-    assert trial == c_encode(context, x)
-    always = c_encode(context, x, grid=2)
-    assert int.from_bytes(always[8:12], "little") == 1
-    assert len(trial) < len(always)
-    status, decoded = c_decode(context, always)
+def tables_of(chunk):
+    """The content of the frame of the tables of a chunk with the ranks, and a function that writes the chunk again
+    with other content and number of entries, compressed with libzstd through the zstandard package."""
+    base, entries, length = ranks_layout(chunk)
+    content = zstandard.ZstdDecompressor().decompress(chunk[base + 16 : base + 16 + length])
+    rest = chunk[base + 16 + length :]
+
+    def rebuilt(content, entries=entries):
+        frame = zstandard.ZstdCompressor(write_content_size=True).compress(content)
+        return chunk[:base] + np.array([entries, len(frame)], dtype="<u8").tobytes() + frame + rest
+
+    return content, rebuilt
+
+
+def test_ranks_table_whose_counts_do_not_sum_to_its_entries_is_rejected(context):
+    """Condition 11: the counts of the tables sum to the number of entries in the header. The tables are written
+    again unchanged, which gives a valid chunk, and with one count raised by 1."""
+    x = open_ephys_recording(np.random.default_rng(12), rows=300, columns=4)
+    content, rebuilt = tables_of(c_encode(context, x, ranks=2))
+    status, decoded = c_decode(context, rebuilt(content))
+    assert status == 0 and np.array_equal(decoded, x)
+    counts = np.frombuffer(content[:8], dtype="<u2").copy()
+    counts[0] += 1
+    assert c_decode(context, rebuilt(counts.tobytes() + content[8:]))[0] == -11
+
+
+def test_ranks_code_outside_its_table_gives_the_last_entry(context):
+    """Section 5.2: a code whose index lies outside its column's table gives the table's last entry. With the largest
+    value of column 0 removed from its table, that value is decoded as the next largest."""
+    x = open_ephys_recording(np.random.default_rng(14), rows=300, columns=4)
+    chunk = c_encode(context, x, ranks=2)
+    _, entries, _ = ranks_layout(chunk)
+    content, rebuilt = tables_of(chunk)
+    counts = np.frombuffer(content[:8], dtype="<u2").copy()
+    last = 8 + 2 * int(counts[0])  # the offset of the last entry of column 0, whose count minus 1 is counts[0]
+    counts[0] -= 1
+    status, decoded = c_decode(context, rebuilt(counts.tobytes() + content[8:last] + content[last + 2 :], entries - 1))
     assert status == 0
-    assert np.array_equal(decoded, x)
+    values = np.unique(x[:, 0])
+    expected = x.copy()
+    expected[x[:, 0] == values[-1], 0] = values[-2]
+    assert np.array_equal(decoded, expected)
 
 
-def grid_parameters(chunk, columns):
-    """The step and offset of each column, from a chunk with the grid flag."""
-    header = 24 + 8 * chunk[7]
-    p = np.frombuffer(chunk[header : header + 8 * columns], dtype="<u4").reshape(columns, 2).astype(np.int64)
-    return p[:, 0], p[:, 1]
+def test_ranks_header_conditions(context):
+    """Condition 4: the chunk holds the number of entries and the length of the frame of the tables. Condition 7:
+    the tables have at most 65,536 entries for each column, and their frame and the directory lie in the chunk."""
+    x = open_ephys_recording(np.random.default_rng(13), rows=300, columns=4)
+    chunk = c_encode(context, x, ranks=2)
+    base, entries, length = ranks_layout(chunk)
+    assert LIBRARY.dz_inspect(chunk[: base + 15], base + 15, None) == -4
+    # The last 11 bytes become the directory entry of a tile of two zero planes, and the frame takes the rest.
+    zero_tile = chunk[:-11] + bytes([0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+    room = len(chunk) - base - 16 - 11
+    for changed_entries, changed_length, status in [(65536 * 4, length, 0), (65536 * 4 + 1, length, -7),
+                                                    (entries, room, 0), (entries, room + 1, -7),
+                                                    (entries, 2**64 - 1, -7)]:
+        changed = (zero_tile[:base] + np.array([changed_entries, changed_length], dtype="<u8").tobytes() +
+                   zero_tile[base + 16 :])
+        assert LIBRARY.dz_inspect(changed, len(changed), None) == status, (changed_entries, changed_length)
 
 
-def on_grid(x, steps, offsets):
-    """Whether each value is the value of its nearest code on its column's grid, or of a neighboring code."""
-    v = x.astype(np.int64)
-    c = np.floor((v * 2.0**20 - offsets) / steps + 0.5).astype(np.int64)
-    return np.any([((steps * (c + d) + offsets + 2**19) >> 20) == v for d in (-1, 0, 1)], axis=0)
-
-
-def test_grid_step_of_values_on_few_of_the_grid_points(context):
-    """A column whose values lie on the even codes and a few odd ones, so that the most common gap between its
-    distinct values is twice the step, is put on the grid of the step."""
-    rng = np.random.default_rng(9)
-    allowed = np.concatenate([np.arange(-20, 21, 2), rng.choice(np.arange(-19, 20, 2), size=5, replace=False)])
-    codes = rng.choice(allowed, size=(4000, 8))
-    steps = 24.06 * (1 + rng.uniform(-0.002, 0.002, size=8))
-    x = np.rint(codes * steps - 3000).astype("<i2")
-    chunk = c_encode(context, x, grid=2)
-    assert int.from_bytes(chunk[8:12], "little") == 1
-    fitted, offsets = grid_parameters(chunk, 8)
-    assert np.allclose(fitted / 2**20, steps, rtol=0.01), fitted / 2**20
-    assert on_grid(x, fitted, offsets).all()
-
-
-def test_grid_step_of_values_truncated_toward_zero(context):
-    """Values truncated toward zero lie on two grids of the same step, whose offsets differ by 1, one for either
-    sign. With about 7% of the values positive, the fit puts nearly all the negative values on the grid, although the
-    least-squares step of all the values lies between the two grids'."""
-    rng = np.random.default_rng(10)
-    codes = np.rint(rng.normal(0, 30, size=(4000, 8)))
-    steps = 24.06 * (1 + rng.uniform(-0.002, 0.002, size=8))
-    x = np.trunc(codes * steps - 1200).astype("<i2")
-    chunk = c_encode(context, x, grid=2)
-    assert int.from_bytes(chunk[8:12], "little") == 1
-    fitted, offsets = grid_parameters(chunk, 8)
-    more_common = np.maximum((x < 0).sum(axis=0), (x > 0).sum(axis=0))
-    assert on_grid(x, fitted, offsets).sum() >= 0.995 * more_common.sum()
-    status, decoded = c_decode(context, chunk)
-    assert status == 0
-    assert np.array_equal(decoded, x)
-
-
-def test_grid_flag_is_rejected_with_other_types():
-    """Condition 3: the grid flag with values other than int16, and any other flag, are rejected."""
+def test_ranks_flag_is_rejected_with_other_types():
+    """Condition 3: the ranks flag with values other than int16, and any other flag, are rejected."""
     chunk = bytearray((CONFORMANCE / "valid" / "int16_mode0.dzig").read_bytes())
     for dtype, flags in [(0x12, 1), (0x01, 1), (0x11, 2), (0x11, 3)]:
         changed = bytearray(chunk)
