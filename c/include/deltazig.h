@@ -39,6 +39,17 @@ extern "C" {
 #define DZ_MODE_TRIAL (-1)
 
 /*
+ * Choices of the grid of SPEC.md section 5.2 for int16 values. With
+ * DZ_GRID_TRIAL, the first tile is encoded with and without the grid, in the
+ * mode chosen for the tile with the grid, and the grid is used if it gives the
+ * shorter chunk, judged from that tile. With
+ * DZ_GRID_ALWAYS, the grid is used if any column is on one.
+ */
+#define DZ_GRID_NONE 0
+#define DZ_GRID_TRIAL 1
+#define DZ_GRID_ALWAYS 2
+
+/*
  * Status codes. The codes -1 to -11 are the conditions of SPEC.md section 7,
  * in order: a chunk that must be rejected gives the code of the first
  * condition that holds for it.
@@ -139,7 +150,7 @@ typedef struct dz_encode_options {
     int mode;            /* DZ_MODE_DIFFERENCE, DZ_MODE_HAAR or DZ_MODE_TRIAL */
     int zstd_level;      /* passed to libzstd; 0 is libzstd's default level */
     int zstd_checksum;   /* nonzero to write the content checksum of each frame */
-    int grid;            /* nonzero to fit a grid to each column of int16 values (DZ_FLAG_GRID) */
+    int grid;            /* DZ_GRID_NONE, DZ_GRID_TRIAL or DZ_GRID_ALWAYS (DZ_FLAG_GRID) */
 } dz_encode_options;
 
 /* Options as SPEC.md section 8 recommends: B by its rule, the trial, zstd level 1, no checksum. */

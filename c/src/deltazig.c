@@ -692,6 +692,39 @@ static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_
 }
 
 /*
+ * Encodes a tile with the mode into arenas[0] or, if the mode is
+ * DZ_MODE_TRIAL, with modes 0 and 1 into arenas[0] and arenas[1], and keeps
+ * the shorter (section 8). Sets *chosen to the mode of the coded tile, and
+ * *spare to the arena of the other mode of the trial, or NULL.
+ */
+static int encode_modes(dz_context *context, const uint8_t *x, size_t rows, size_t columns, unsigned planes,
+                        int mode, uint8_t *const *plane_buffers, void *row, uint8_t *const *arenas, size_t slot_size,
+                        coded_tile *coded, int *chosen, uint8_t **spare) {
+    *spare = NULL;
+    if (mode != DZ_MODE_TRIAL) {
+        *chosen = mode;
+        return encode_tile(context, x, rows, columns, planes, mode, plane_buffers, row, arenas[0], slot_size, coded);
+    }
+    coded_tile haar;
+    int status = encode_tile(context, x, rows, columns, planes, 0, plane_buffers, row, arenas[0], slot_size, coded);
+    if (status == DZ_OK) {
+        status = encode_tile(context, x, rows, columns, planes, 1, plane_buffers, row, arenas[1], slot_size, &haar);
+    }
+    if (status != DZ_OK) {
+        return status;
+    }
+    if (haar.total < coded->total) {
+        *coded = haar;
+        *chosen = 1;
+        *spare = arenas[0];
+    } else {
+        *chosen = 0;
+        *spare = arenas[1];
+    }
+    return DZ_OK;
+}
+
+/*
  * Fitting a grid to each column of int16 values (section 5.2). The fit reads at
  * most GRID_FIT_ROWS rows, evenly spaced through the chunk. A column is put on
  * a grid if a step of at least 2 and less than GRID_MAX_GAP puts at least half
@@ -1130,7 +1163,8 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         options = &defaults;
     }
     if (context == NULL || values == NULL || chunk == NULL || chunk_size == NULL ||
-        (options->mode != DZ_MODE_TRIAL && options->mode != 0 && options->mode != 1)) {
+        (options->mode != DZ_MODE_TRIAL && options->mode != 0 && options->mode != 1) ||
+        (options->grid != DZ_GRID_NONE && options->grid != DZ_GRID_TRIAL && options->grid != DZ_GRID_ALWAYS)) {
         return DZ_ERROR_ARGUMENT;
     }
     int status = check_shape(dtype, ndim, shape, &columns);
@@ -1153,23 +1187,26 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     int mode = options->mode == DZ_MODE_TRIAL && columns == 1 ? 0 : options->mode;
     int trial = mode == DZ_MODE_TRIAL;
     unsigned planes = dtype_bytes(dtype);
-    int grid = options->grid != 0 && dtype == DZ_INT16;
+    int grid = options->grid != DZ_GRID_NONE && dtype == DZ_INT16;
+    int grid_trial = grid && options->grid == DZ_GRID_TRIAL;
     uint64_t tiles = (shape[0] - 1) / block_rows + 1;
 
     /*
      * Workspace: a buffer for each plane, the rows of encode_tile, and an arena
-     * of coded planes for each mode that is tried. A tile and a row hold at most 2^27 elements, so each size
+     * of coded planes, or two for the trial of the modes or of the grid. A tile
+     * and a row hold at most 2^27 elements, so each size
      * is less than 2^35 bytes, but the total can exceed SIZE_MAX where size_t has
      * 32 bits. With the grid, the workspace also holds the planes of the
      * corrections and their arena, the codes of a tile, and the work of
      * fit_column and grid_codes.
      */
+    unsigned arena_count = trial || grid_trial ? 2u : 1u;
     size_t tile_elements = (size_t)(max_rows * columns);
     uint64_t plane_buffer = align_up(tile_elements);
     uint64_t row_buffer = align_up((3 * columns + 4) * planes);
     uint64_t slot_bytes = align_up(ZSTD_compressBound(tile_elements));
     uint64_t arena_size = planes * slot_bytes;
-    uint64_t base_size = (grid ? 2u : 1u) * planes * plane_buffer + row_buffer + (trial ? 2u : 1u) * arena_size;
+    uint64_t base_size = (grid ? 2u : 1u) * planes * plane_buffer + row_buffer + arena_count * arena_size;
     uint64_t codes_size = align_up(2 * tile_elements);
     uint64_t parameters_size = align_up(40 * columns); /* steps, offsets, and the four factors of grid_codes */
     uint64_t fit_size = align_up(65536 * 4) * 6 + align_up(65536) + align_up(8192) +
@@ -1189,8 +1226,10 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         plane_buffers[k] = work + (size_t)(k * plane_buffer);
     }
     void *row = work + (size_t)((grid ? 2u : 1u) * planes * plane_buffer);
-    uint8_t *arenas[2] = {(uint8_t *)row + (size_t)row_buffer,
-                          trial ? (uint8_t *)row + (size_t)(row_buffer + arena_size) : NULL};
+    uint8_t *arenas[2] = {NULL, NULL};
+    for (unsigned k = 0; k < arena_count; k++) {
+        arenas[k] = (uint8_t *)row + (size_t)(row_buffer + k * arena_size);
+    }
     uint8_t *correction_arena = NULL;
     uint16_t *codes = NULL;
     uint32_t *steps = NULL, *offsets = NULL;
@@ -1236,6 +1275,60 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         grid = any;
     }
 
+    ZSTD_CCtx_reset(context->cctx, ZSTD_reset_session_and_parameters);
+    if (ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_compressionLevel, options->zstd_level)) ||
+        ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_checksumFlag, options->zstd_checksum != 0)) ||
+        ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_contentSizeFlag, 1)) ||
+        ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_dictIDFlag, 0))) {
+        return DZ_ERROR_ARGUMENT;
+    }
+
+    /*
+     * The first tile is encoded before the header is written, because its
+     * trials choose the mode and, with DZ_GRID_TRIAL, whether the chunk uses
+     * the grid. The trial of the grid encodes the tile of codes, with the
+     * trial of the modes if there is one, and then the tile of values in the
+     * mode chosen for the codes, into the arena the codes do not use. The grid
+     * is kept if its estimate of the chunk's length is the shorter: the length
+     * of the first tile, with the corrections and the longer entry, times the
+     * number of tiles, plus the parameters.
+     */
+    size_t first_rows = (size_t)min_u64(block_rows, shape[0]);
+    coded_tile first, first_corrections;
+    first_corrections.total = 0;
+    uint8_t *spare;
+    if (grid) {
+        grid_codes((const uint16_t *)values, first_rows, (size_t)columns, steps, offsets, factors, codes,
+                   plane_buffers[2], plane_buffers[3]);
+        status = code_planes(context, plane_buffers + 2, 2, first_rows * (size_t)columns, correction_arena,
+                             slot_size, &first_corrections);
+        if (status == DZ_OK) {
+            status = encode_modes(context, (const uint8_t *)codes, first_rows, (size_t)columns, planes, mode,
+                                  plane_buffers, row, arenas, slot_size, &first, &mode, &spare);
+        }
+        if (status == DZ_OK && grid_trial) {
+            uint8_t *plain_arenas[2] = {trial ? spare : arenas[1], NULL};
+            coded_tile plain;
+            int plain_mode;
+            status = encode_modes(context, values, first_rows, (size_t)columns, planes, mode,
+                                  plane_buffers, row, plain_arenas, slot_size, &plain, &plain_mode, &spare);
+            double with_grid = (double)(first.total + first_corrections.total + 5u * planes) * (double)tiles +
+                               8.0 * (double)columns;
+            if (status == DZ_OK && !(with_grid < (double)plain.total * (double)tiles)) {
+                grid = 0;
+                first = plain;
+                first_corrections.total = 0;
+                mode = plain_mode;
+            }
+        }
+    } else {
+        status = encode_modes(context, values, first_rows, (size_t)columns, planes, mode, plane_buffers, row, arenas,
+                              slot_size, &first, &mode, &spare);
+    }
+    if (status != DZ_OK) {
+        return status;
+    }
+
     size_t header_size = FIXED_HEADER_SIZE + 8u * ndim + (grid ? (size_t)(8u * columns) : 0u);
     size_t entry_size = 1u + 5u * planes * (grid ? 2u : 1u);
     /* With one-byte elements, one column and B = 1, the directory is larger than the values. */
@@ -1247,14 +1340,6 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     size_t directory_end = (size_t)directory_end64;
     if (chunk_capacity < directory_end) {
         return DZ_ERROR_OUTPUT_TOO_SMALL;
-    }
-
-    ZSTD_CCtx_reset(context->cctx, ZSTD_reset_session_and_parameters);
-    if (ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_compressionLevel, options->zstd_level)) ||
-        ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_checksumFlag, options->zstd_checksum != 0)) ||
-        ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_contentSizeFlag, 1)) ||
-        ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_dictIDFlag, 0))) {
-        return DZ_ERROR_ARGUMENT;
     }
 
     uint8_t *out = chunk;
@@ -1284,9 +1369,8 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     for (uint64_t t = 0; t < tiles; t++) {
         size_t rows = (size_t)min_u64(block_rows, shape[0] - t * block_rows);
         const uint8_t *x = rows_in + (size_t)(t * block_rows) * row_bytes;
-        coded_tile coded, corrections;
-        corrections.total = 0;
-        if (grid) {
+        coded_tile coded = first, corrections = first_corrections;
+        if (t > 0 && grid) {
             grid_codes((const uint16_t *)x, rows, (size_t)columns, steps, offsets, factors, codes,
                        plane_buffers[2], plane_buffers[3]);
             status = code_planes(context, plane_buffers + 2, 2, rows * (size_t)columns, correction_arena,
@@ -1296,22 +1380,7 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
             }
             x = (const uint8_t *)codes;
         }
-        if (t == 0 && trial) {
-            coded_tile haar;
-            status = encode_tile(context, x, rows, (size_t)columns, planes, 0, plane_buffers, row, arenas[0],
-                                 slot_size, &coded);
-            if (status == DZ_OK) {
-                status = encode_tile(context, x, rows, (size_t)columns, planes, 1, plane_buffers, row,
-                                     arenas[1], slot_size, &haar);
-            }
-            if (status != DZ_OK) {
-                return status;
-            }
-            mode = haar.total < coded.total ? 1 : 0;
-            if (mode == 1) {
-                coded = haar;
-            }
-        } else {
+        if (t > 0) {
             status = encode_tile(context, x, rows, (size_t)columns, planes, mode, plane_buffers, row,
                                  arenas[0], slot_size, &coded);
             if (status != DZ_OK) {

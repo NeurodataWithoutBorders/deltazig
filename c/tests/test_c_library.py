@@ -331,7 +331,7 @@ def test_grid_corrections_cover_values_off_the_grid(context):
     x[101, 5] = 32767
     x[102:110, 7] = 12345
     x = x.astype("<i2")
-    chunk = c_encode(context, x, grid=1)
+    chunk = c_encode(context, x, grid=2)
     assert int.from_bytes(chunk[8:12], "little") == 1
     status, decoded = c_decode(context, chunk)
     assert status == 0
@@ -347,6 +347,24 @@ def test_grid_without_a_grid_writes_the_chunk_without_it(context, dtype):
     else:
         x = grid_recording(rng, rows=3000, columns=16, off_grid_columns=0).astype(np.int64).astype(dtype)
     assert c_encode(context, x, grid=1) == c_encode(context, x)
+
+
+def test_grid_trial_writes_the_chunk_without_the_grid_if_it_is_shorter(context):
+    """With DZ_GRID_TRIAL, a chunk whose first tile is shorter without the grid is written without it, and
+    DZ_GRID_ALWAYS writes it with the grid. The columns share a signal, which the Haar mode removes, and the grid of
+    step 2 of every other column halves those columns' codes, so the codes of neighboring columns no longer cancel."""
+    rng = np.random.default_rng(8)
+    x = rng.normal(0, 500, size=(4000, 1)) + rng.normal(0, 2, size=(4000, 16))
+    x[:, ::2] = 2 * np.round(x[:, ::2] / 2)
+    x = np.round(x).astype("<i2")
+    trial = c_encode(context, x, grid=1)
+    assert trial == c_encode(context, x)
+    always = c_encode(context, x, grid=2)
+    assert int.from_bytes(always[8:12], "little") == 1
+    assert len(trial) < len(always)
+    status, decoded = c_decode(context, always)
+    assert status == 0
+    assert np.array_equal(decoded, x)
 
 
 def test_grid_flag_is_rejected_with_other_types():
