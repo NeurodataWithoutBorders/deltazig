@@ -367,6 +367,53 @@ def test_grid_trial_writes_the_chunk_without_the_grid_if_it_is_shorter(context):
     assert np.array_equal(decoded, x)
 
 
+def grid_parameters(chunk, columns):
+    """The step and offset of each column, from a chunk with the grid flag."""
+    header = 24 + 8 * chunk[7]
+    p = np.frombuffer(chunk[header : header + 8 * columns], dtype="<u4").reshape(columns, 2).astype(np.int64)
+    return p[:, 0], p[:, 1]
+
+
+def on_grid(x, steps, offsets):
+    """Whether each value is the value of its nearest code on its column's grid, or of a neighboring code."""
+    v = x.astype(np.int64)
+    c = np.floor((v * 2.0**20 - offsets) / steps + 0.5).astype(np.int64)
+    return np.any([((steps * (c + d) + offsets + 2**19) >> 20) == v for d in (-1, 0, 1)], axis=0)
+
+
+def test_grid_step_of_values_on_few_of_the_grid_points(context):
+    """A column whose values lie on the even codes and a few odd ones, so that the most common gap between its
+    distinct values is twice the step, is put on the grid of the step."""
+    rng = np.random.default_rng(9)
+    allowed = np.concatenate([np.arange(-20, 21, 2), rng.choice(np.arange(-19, 20, 2), size=5, replace=False)])
+    codes = rng.choice(allowed, size=(4000, 8))
+    steps = 24.06 * (1 + rng.uniform(-0.002, 0.002, size=8))
+    x = np.rint(codes * steps - 3000).astype("<i2")
+    chunk = c_encode(context, x, grid=2)
+    assert int.from_bytes(chunk[8:12], "little") == 1
+    fitted, offsets = grid_parameters(chunk, 8)
+    assert np.allclose(fitted / 2**20, steps, rtol=0.01), fitted / 2**20
+    assert on_grid(x, fitted, offsets).all()
+
+
+def test_grid_step_of_values_truncated_toward_zero(context):
+    """Values truncated toward zero lie on two grids of the same step, whose offsets differ by 1, one for either
+    sign. With about 7% of the values positive, the fit puts nearly all the negative values on the grid, although the
+    least-squares step of all the values lies between the two grids'."""
+    rng = np.random.default_rng(10)
+    codes = np.rint(rng.normal(0, 30, size=(4000, 8)))
+    steps = 24.06 * (1 + rng.uniform(-0.002, 0.002, size=8))
+    x = np.trunc(codes * steps - 1200).astype("<i2")
+    chunk = c_encode(context, x, grid=2)
+    assert int.from_bytes(chunk[8:12], "little") == 1
+    fitted, offsets = grid_parameters(chunk, 8)
+    more_common = np.maximum((x < 0).sum(axis=0), (x > 0).sum(axis=0))
+    assert on_grid(x, fitted, offsets).sum() >= 0.995 * more_common.sum()
+    status, decoded = c_decode(context, chunk)
+    assert status == 0
+    assert np.array_equal(decoded, x)
+
+
 def test_grid_flag_is_rejected_with_other_types():
     """Condition 3: the grid flag with values other than int16, and any other flag, are rejected."""
     chunk = bytearray((CONFORMANCE / "valid" / "int16_mode0.dzig").read_bytes())

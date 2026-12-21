@@ -734,6 +734,8 @@ static int encode_modes(dz_context *context, const uint8_t *x, size_t rows, size
 #define GRID_FIT_ROWS 2048u
 #define GRID_MAX_GAP 256u
 #define GRID_STEP_PASSES 8
+#define GRID_STEP_DIVISORS 4
+#define GRID_SEARCH_STEPS 8
 
 typedef struct grid_point {
     int64_t low; /* the least offset, in units of 2^-20, whose grid holds the value at its code */
@@ -926,8 +928,8 @@ static uint64_t best_offset(const grid_work *w, size_t m, int64_t S, int64_t *of
  * read. The step is first estimated from the gaps between the column's
  * neighboring distinct values, then by a least-squares fit of the values to
  * their codes, over a range of codes that is doubled at each pass. The step in
- * fixed point is then the one that puts the most values on the grid, found
- * from the spread of the fitted values. The offset is the one that, with that
+ * fixed point is then searched near it for the one that puts the most values
+ * on the grid, and refined from the spread of the values on that grid. The offset is the one that, with that
  * step, puts the most values on the grid. Returns 1 and sets the step and the
  * offset if the column is on a grid.
  */
@@ -987,6 +989,30 @@ static int fit_column(const uint16_t *x, size_t rows, size_t row_step, size_t co
         weight += (double)gaps[g];
     }
     double step = sum / weight;
+    /*
+     * In a column whose values occupy few of the grid's points, the most
+     * common gap can be a multiple of the step. The estimate is therefore the
+     * largest of the gap, its half, its third and its quarter for which at
+     * least 90% of the gaps' weight lies within 1 of a multiple of it, or the
+     * gap if none of them is.
+     */
+    uint64_t gap_weight = 0;
+    for (unsigned g = 1; g < GRID_MAX_GAP; g++) {
+        gap_weight += gaps[g];
+    }
+    for (unsigned k = 1; k <= GRID_STEP_DIVISORS && step / k >= 2; k++) {
+        double candidate = step / k;
+        uint64_t explained = 0;
+        for (unsigned g = 1; g < GRID_MAX_GAP; g++) {
+            if (fabs(g - candidate * round_half_up(g / candidate)) <= 1) {
+                explained += gaps[g];
+            }
+        }
+        if (10 * explained >= 9 * gap_weight) {
+            step = candidate;
+            break;
+        }
+    }
 
     /*
      * Code 0 is the median value. The fit widens from it, so that each pass
@@ -1052,22 +1078,62 @@ static int fit_column(const uint16_t *x, size_t rows, size_t row_step, size_t co
         }
     }
 
-    /*
-     * Each value keeps the code of the least-squares fit. The values that the
-     * best offset puts on the grid of the current step are fitted, and the
-     * step is the least-squares step if it lies in the middle half of the
-     * interval of steps within 1/256 of it for which some offset puts every
-     * fitted value on the grid, and otherwise the nearer end of that middle
-     * half. The margin of a quarter of the interval keeps on the grid values
-     * at codes beyond those of the rows that the fit reads. This repeats until
-     * the step stays, at most GRID_STEP_PASSES times.
-     */
+    /* Each value keeps the code of the least-squares fit. */
     for (size_t i = 0; i < m; i++) {
         w->codes[i] = (int32_t)round_half_up((w->values[i] - origin) / step);
     }
     int64_t S0 = (int64_t)round_half_up(step * (double)GRID_ONE);
-    int64_t S = S0, F = 0;
-    uint64_t best = best_offset(w, m, S, &F);
+    int64_t F = 0;
+    uint64_t best = best_offset(w, m, S0, &F);
+    /*
+     * If a column's values lie on grids of slightly different steps or of
+     * offsets that differ by a value that is not a multiple of the step, such
+     * as the values of either sign when values were truncated toward zero,
+     * the least-squares step of all of them lies between those grids' steps
+     * and puts few of them on its grid. The step S0 is therefore the one
+     * within S0 / 2048 of the least-squares step that puts the most values on
+     * the grid, and the nearest to it among equals. The steps searched are
+     * spaced so that u 2^20 - S c changes by at most a quarter of 2^20 between
+     * them over the range of the codes, or more widely if that would take
+     * more than GRID_SEARCH_STEPS on each side. The search runs only while
+     * less than 99% of the values are on the grid, because each step searched
+     * costs a sort of the distinct values, and the remaining 1% leaves little
+     * to gain.
+     */
+    int64_t span = (int64_t)w->codes[m - 1] - w->codes[0];
+    int64_t range = S0 / 2048;
+    int64_t spacing = span > 0 ? GRID_ONE / (4 * span) : range;
+    if (spacing < 1) {
+        spacing = 1;
+    }
+    if (range / spacing > GRID_SEARCH_STEPS) {
+        spacing = range / GRID_SEARCH_STEPS;
+    }
+    int64_t S_best = S0;
+    for (int64_t d = spacing; 100 * best < 99 * total && d <= range; d += spacing) {
+        for (int64_t sign = -1; sign <= 1; sign += 2) {
+            int64_t F1 = 0;
+            uint64_t held = best_offset(w, m, S0 + sign * d, &F1);
+            if (held > best) {
+                best = held;
+                F = F1;
+                S_best = S0 + sign * d;
+            }
+        }
+    }
+    S0 = S_best;
+
+    /*
+     * The values that the best offset puts on the grid of the current step
+     * are fitted, and the step is the middle of the interval of steps within
+     * S0 / 256 of S0 for which some offset puts every fitted value on the
+     * grid. The middle is the step farthest from putting a fitted value off
+     * the grid, so it can also put on the grid values at the farthest codes,
+     * which the spacing of the search can leave off, and values at codes
+     * beyond those of the rows that the fit reads. This repeats until the
+     * step stays, at most GRID_STEP_PASSES times.
+     */
+    int64_t S = S0;
     for (int pass = 0; pass < GRID_STEP_PASSES; pass++) {
         for (size_t i = 0; i < m; i++) {
             int64_t low = (int64_t)w->values[i] * GRID_ONE - GRID_ONE / 2 - S * w->codes[i];
@@ -1076,8 +1142,7 @@ static int fit_column(const uint16_t *x, size_t rows, size_t row_step, size_t co
         fitted_hulls(w, m);
         int64_t low_end = interval_end(w, S, -1, S0 / 256 - (S0 - S));
         int64_t high_end = interval_end(w, S, 1, S0 / 256 + (S0 - S));
-        int64_t margin = (high_end - low_end) / 4;
-        int64_t next = S0 < low_end + margin ? low_end + margin : S0 > high_end - margin ? high_end - margin : S0;
+        int64_t next = low_end + (high_end - low_end) / 2;
         if (next == S) {
             break;
         }
