@@ -619,6 +619,32 @@ typedef struct coded_tile {
 } coded_tile;
 
 /*
+ * Whether the size bytes at p are all 0. Blocks of 256 bytes are read as
+ * 8-byte words, which compilers vectorize, and the search stops at the first
+ * block that holds a byte other than 0.
+ */
+static int all_zero(const uint8_t *p, size_t size) {
+    size_t i = 0;
+    for (; i + 256 <= size; i += 256) {
+        uint64_t any = 0;
+        for (size_t k = 0; k < 256; k += 8) {
+            uint64_t word;
+            memcpy(&word, p + i + k, 8);
+            any |= word;
+        }
+        if (any != 0) {
+            return 0;
+        }
+    }
+    for (; i < size; i++) {
+        if (p[i] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
  * Codes each of planes planes of plane_size bytes as section 8 recommends, into
  * the slots of arena, each of slot_size bytes.
  */
@@ -628,11 +654,7 @@ static int code_planes(dz_context *context, uint8_t *const *plane_buffers, unsig
     for (unsigned k = 0; k < planes; k++) {
         const uint8_t *plane = plane_buffers[k];
         uint8_t *slot = arena + k * slot_size;
-        size_t i = 0;
-        while (i < plane_size && plane[i] == 0) {
-            i++;
-        }
-        if (i == plane_size) {
+        if (all_zero(plane, plane_size)) {
             coded->coding[k] = CODING_ZERO;
             coded->length[k] = 0;
             coded->data[k] = slot;
@@ -693,7 +715,43 @@ typedef struct grid_work {
     uint8_t *fitted;  /* whether each distinct value is used to refine the step */
     grid_point *points;
     grid_point *scratch; /* the other buffer of the radix sort of points */
+    uint32_t *upper;     /* the indices of the vertices of the upper hull of the fitted points */
+    uint32_t *lower;     /* and of the lower hull */
+    size_t upper_size, lower_size;
 } grid_work;
+
+/* The z component of (b - a) x (c - a), for points (code, value 2^20). */
+static int64_t cross(const grid_work *w, uint32_t a, uint32_t b, uint32_t c) {
+    int64_t ax = w->codes[a], ay = (int64_t)w->values[a] * GRID_ONE;
+    int64_t bx = w->codes[b] - ax, by = (int64_t)w->values[b] * GRID_ONE - ay;
+    int64_t cx = w->codes[c] - ax, cy = (int64_t)w->values[c] * GRID_ONE - ay;
+    return bx * cy - by * cx;
+}
+
+/*
+ * The upper and lower convex hulls of the fitted points (c, u 2^20), by
+ * Andrew's monotone chain, because the points are in order of their codes.
+ * For any S, u 2^20 - S c is greatest at a vertex of the upper hull and least
+ * at a vertex of the lower hull.
+ */
+static void fitted_hulls(grid_work *w, size_t m) {
+    w->upper_size = 0;
+    w->lower_size = 0;
+    for (size_t i = 0; i < m; i++) {
+        if (!w->fitted[i]) {
+            continue;
+        }
+        uint32_t p = (uint32_t)i;
+        while (w->upper_size >= 2 && cross(w, w->upper[w->upper_size - 2], w->upper[w->upper_size - 1], p) >= 0) {
+            w->upper_size--;
+        }
+        w->upper[w->upper_size++] = p;
+        while (w->lower_size >= 2 && cross(w, w->lower[w->lower_size - 2], w->lower[w->lower_size - 1], p) <= 0) {
+            w->lower_size--;
+        }
+        w->lower[w->lower_size++] = p;
+    }
+}
 
 /*
  * Whether some offset puts every fitted value u, at its code c, on the grid
@@ -701,14 +759,17 @@ typedef struct grid_work {
  * than 2^20. The spread is a convex function of S, so the steps for which this
  * holds form an interval.
  */
-static int fits(const grid_work *w, size_t m, int64_t S) {
+static int fits(const grid_work *w, int64_t S) {
     int64_t low = INT64_MAX, high = INT64_MIN;
-    for (size_t i = 0; i < m; i++) {
-        if (w->fitted[i]) {
-            int64_t a = (int64_t)w->values[i] * GRID_ONE - S * w->codes[i];
-            low = a < low ? a : low;
-            high = a > high ? a : high;
-        }
+    for (size_t k = 0; k < w->upper_size; k++) {
+        uint32_t i = w->upper[k];
+        int64_t a = (int64_t)w->values[i] * GRID_ONE - S * w->codes[i];
+        high = a > high ? a : high;
+    }
+    for (size_t k = 0; k < w->lower_size; k++) {
+        uint32_t i = w->lower[k];
+        int64_t a = (int64_t)w->values[i] * GRID_ONE - S * w->codes[i];
+        low = a < low ? a : low;
     }
     return high - low < GRID_ONE;
 }
@@ -717,14 +778,14 @@ static int fits(const grid_work *w, size_t m, int64_t S) {
  * The end of the interval of steps that fit, searched from S, for which fits
  * holds, towards S + direction * range.
  */
-static int64_t interval_end(const grid_work *w, size_t m, int64_t S, int64_t direction, int64_t range) {
+static int64_t interval_end(const grid_work *w, int64_t S, int64_t direction, int64_t range) {
     int64_t inside = 0, outside = range; /* distances from S */
-    if (fits(w, m, S + direction * range)) {
+    if (fits(w, S + direction * range)) {
         return S + direction * range;
     }
     while (outside - inside > 1) {
         int64_t middle = inside + (outside - inside) / 2;
-        if (fits(w, m, S + direction * middle)) {
+        if (fits(w, S + direction * middle)) {
             inside = middle;
         } else {
             outside = middle;
@@ -744,10 +805,11 @@ static double round_half_up(double x) {
 }
 
 /*
- * Sorts the first m points by low. A radix sort of three passes of 11 bits
- * sorts the differences from the least low, which are less than 2^33 because
- * each value lies within about half a step of its code. Few points, or wider
- * differences, are sorted with qsort.
+ * Sorts the first m points by low, with a radix sort of the differences from
+ * the least low, in passes of 8 bits, as many as the greatest difference
+ * needs. The differences are less than about 2^28, because each value lies
+ * within about half a step of its code, so there are at most 4 passes. Wider
+ * differences are sorted with qsort.
  */
 static void sort_points(const grid_work *w, size_t m) {
     int64_t least = INT64_MAX, most = INT64_MIN;
@@ -755,30 +817,33 @@ static void sort_points(const grid_work *w, size_t m) {
         least = w->points[i].low < least ? w->points[i].low : least;
         most = w->points[i].low > most ? w->points[i].low : most;
     }
-    if (m <= 256 || (uint64_t)(most - least) >> 33 != 0) {
+    uint64_t range = (uint64_t)(most - least);
+    if (m < 2 || range >> 40 != 0) {
         qsort(w->points, m, sizeof(grid_point), compare_points);
         return;
     }
     grid_point *from = w->points, *to = w->scratch;
-    for (unsigned shift = 0; shift < 33; shift += 11) {
-        size_t starts[2048] = {0};
+    for (unsigned shift = 0; shift == 0 || range >> shift != 0; shift += 8) {
+        size_t starts[256] = {0};
         for (size_t i = 0; i < m; i++) {
-            starts[((uint64_t)(from[i].low - least) >> shift) & 2047]++;
+            starts[((uint64_t)(from[i].low - least) >> shift) & 255]++;
         }
         size_t sum = 0;
-        for (size_t d = 0; d < 2048; d++) {
+        for (size_t d = 0; d < 256; d++) {
             size_t count = starts[d];
             starts[d] = sum;
             sum += count;
         }
         for (size_t i = 0; i < m; i++) {
-            to[starts[((uint64_t)(from[i].low - least) >> shift) & 2047]++] = from[i];
+            to[starts[((uint64_t)(from[i].low - least) >> shift) & 255]++] = from[i];
         }
         grid_point *swap = from;
         from = to;
         to = swap;
     }
-    memcpy(w->points, from, m * sizeof(grid_point));
+    if (from != w->points) {
+        memcpy(w->points, from, m * sizeof(grid_point));
+    }
 }
 
 /*
@@ -824,7 +889,7 @@ static uint64_t best_offset(const grid_work *w, size_t m, int64_t S, int64_t *of
  * offset if the column is on a grid.
  */
 static int fit_column(const uint16_t *x, size_t rows, size_t row_step, size_t columns, size_t j,
-                      const grid_work *w, uint32_t *step_out, uint32_t *offset_out) {
+                      grid_work *w, uint32_t *step_out, uint32_t *offset_out) {
     unsigned lowest = 65535, highest = 0;
     for (size_t r = 0; r < rows; r++) {
         unsigned v = (uint16_t)(x[r * row_step * columns + j] ^ 0x8000u);
@@ -953,8 +1018,9 @@ static int fit_column(const uint16_t *x, size_t rows, size_t row_step, size_t co
             int64_t low = (int64_t)w->values[i] * GRID_ONE - GRID_ONE / 2 - S * w->codes[i];
             w->fitted[i] = low <= F && low > F - GRID_ONE;
         }
-        int64_t low_end = interval_end(w, m, S, -1, S0 / 256 - (S0 - S));
-        int64_t high_end = interval_end(w, m, S, 1, S0 / 256 + (S0 - S));
+        fitted_hulls(w, m);
+        int64_t low_end = interval_end(w, S, -1, S0 / 256 - (S0 - S));
+        int64_t high_end = interval_end(w, S, 1, S0 / 256 + (S0 - S));
         int64_t margin = (high_end - low_end) / 4;
         int64_t next = S0 < low_end + margin ? low_end + margin : S0 > high_end - margin ? high_end - margin : S0;
         if (next == S) {
@@ -973,43 +1039,63 @@ static int fit_column(const uint16_t *x, size_t rows, size_t row_step, size_t co
     return 1;
 }
 
+/* The zigzag of a 16-bit correction, written to the planes low and high at index j. */
+static inline void write_correction(uint16_t e, uint8_t *low, uint8_t *high, size_t j) {
+    uint16_t z = (uint16_t)((uint16_t)(e << 1) ^ (uint16_t)(0u - (unsigned)(e >> 15)));
+    low[j] = (uint8_t)z;
+    high[j] = (uint8_t)(z >> 8);
+}
+
 /*
  * Maps the int16 values of a tile, x of rows x columns, to their codes on each
  * column's grid, and writes the zigzagged corrections to the planes low and
- * high. inverse holds 1 / S of each column.
+ * high. factors holds four arrays of columns doubles: 2^20 / S, F / S, S and
+ * F + 2^19 of each column.
+ *
+ * A first loop, which compilers vectorize, takes the code nearest to
+ * (v 2^20 - F) / S and computes its value in doubles, which is exact because
+ * S c + F + 2^19 is an integer of less than 2^53 and the division by 2^20 is
+ * exact. Where that value differs from v, a second loop tries the neighboring
+ * code towards v in integers.
  */
 static void grid_codes(const uint16_t *x, size_t rows, size_t columns, const uint32_t *steps,
-                       const uint32_t *offsets, const double *inverse, uint16_t *codes, uint8_t *low,
+                       const uint32_t *offsets, const double *factors, uint16_t *codes, uint8_t *low,
                        uint8_t *high) {
+    const double *scale = factors, *shift = factors + columns;
+    const double *step = factors + 2 * columns, *base = factors + 3 * columns;
     for (size_t r = 0; r < rows; r++) {
         const uint16_t *restrict in = x + r * columns;
         uint16_t *restrict out = codes + r * columns;
         uint8_t *restrict lo = low + r * columns;
         uint8_t *restrict hi = high + r * columns;
         for (size_t j = 0; j < columns; j++) {
-            if (steps[j] == GRID_ONE && offsets[j] == 0) {
-                out[j] = in[j];
-                lo[j] = 0;
-                hi[j] = 0;
+            double v = (double)signed_16(in[j]);
+            double c = floor(v * scale[j] - shift[j] + 0.5);
+            c = fmin(fmax(c, -32768.0), 32767.0);
+            double value = floor((step[j] * c + base[j]) * (1.0 / (double)GRID_ONE));
+            out[j] = (uint16_t)(int32_t)c;
+            write_correction((uint16_t)(int32_t)(v - value), lo, hi, j);
+        }
+        for (size_t j = 0; j < columns; j++) {
+            if (j % 8 == 0 && j + 8 <= columns) {
+                uint64_t a, b;
+                memcpy(&a, lo + j, 8);
+                memcpy(&b, hi + j, 8);
+                if ((a | b) == 0) {
+                    j += 7;
+                    continue;
+                }
+            }
+            if ((lo[j] | hi[j]) == 0) {
                 continue;
             }
             int64_t v = signed_16(in[j]);
-            double q = ((double)v * (double)GRID_ONE - (double)offsets[j]) * inverse[j];
-            int64_t c = (int64_t)round_half_up(q);
-            c = c < -32768 ? -32768 : c > 32767 ? 32767 : c;
-            int64_t value = grid_value(steps[j], offsets[j], c);
-            if (value != v) {
-                int64_t other = value < v ? c + 1 : c - 1;
-                if (other >= -32768 && other <= 32767 && grid_value(steps[j], offsets[j], other) == v) {
-                    c = other;
-                    value = v;
-                }
+            int64_t c = signed_16(out[j]);
+            int64_t other = grid_value(steps[j], offsets[j], c) < v ? c + 1 : c - 1;
+            if (other >= -32768 && other <= 32767 && grid_value(steps[j], offsets[j], other) == v) {
+                out[j] = (uint16_t)(uint64_t)other;
+                write_correction(0, lo, hi, j);
             }
-            uint16_t e = (uint16_t)(uint64_t)(v - value);
-            uint16_t z = (uint16_t)((uint16_t)(e << 1) ^ (uint16_t)(0u - (unsigned)(e >> 15)));
-            out[j] = (uint16_t)(uint64_t)c;
-            lo[j] = (uint8_t)z;
-            hi[j] = (uint8_t)(z >> 8);
         }
     }
 }
@@ -1063,8 +1149,8 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     uint64_t arena_size = planes * slot_bytes;
     uint64_t base_size = (grid ? 2u : 1u) * planes * plane_buffer + row_buffer + (trial ? 2u : 1u) * arena_size;
     uint64_t codes_size = align_up(2 * tile_elements);
-    uint64_t parameters_size = align_up(16 * columns);
-    uint64_t fit_size = align_up(65536 * 4) * 4 + align_up(65536) + 2 * align_up(65536 * sizeof(grid_point));
+    uint64_t parameters_size = align_up(40 * columns); /* steps, offsets, and the four factors of grid_codes */
+    uint64_t fit_size = align_up(65536 * 4) * 6 + align_up(65536) + 2 * align_up(65536 * sizeof(grid_point));
     uint64_t work_size = base_size + (grid ? arena_size + codes_size + parameters_size + fit_size : 0);
     if (work_size > SIZE_MAX) {
         return DZ_ERROR_SIZE_LIMIT;
@@ -1085,20 +1171,29 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     uint8_t *correction_arena = NULL;
     uint16_t *codes = NULL;
     uint32_t *steps = NULL, *offsets = NULL;
-    double *inverse = NULL;
+    double *factors = NULL;
     if (grid) {
         correction_arena = work + (size_t)base_size;
         codes = (uint16_t *)(correction_arena + (size_t)arena_size);
         steps = (uint32_t *)((uint8_t *)codes + (size_t)codes_size);
         offsets = steps + (size_t)columns;
-        inverse = (double *)(offsets + (size_t)columns);
+        factors = (double *)(offsets + (size_t)columns);
         uint8_t *fit = (uint8_t *)steps + (size_t)parameters_size;
+        /* Six arrays of 65536 4-byte elements, the flags, and the two arrays of points. */
         size_t part = (size_t)align_up(65536 * 4);
-        grid_work gw = {(uint32_t *)fit, (int32_t *)(fit + part), (uint32_t *)(fit + 2 * part),
-                        (int32_t *)(fit + 3 * part), fit + 4 * part,
-                        (grid_point *)(fit + 4 * part + (size_t)align_up(65536)),
-                        (grid_point *)(fit + 4 * part + (size_t)align_up(65536) +
-                                       (size_t)align_up(65536 * sizeof(grid_point)))};
+        size_t point_part = (size_t)align_up(65536 * sizeof(grid_point));
+        grid_work gw;
+        gw.counts = (uint32_t *)fit;
+        gw.values = (int32_t *)(fit + part);
+        gw.weights = (uint32_t *)(fit + 2 * part);
+        gw.codes = (int32_t *)(fit + 3 * part);
+        gw.upper = (uint32_t *)(fit + 4 * part);
+        gw.lower = (uint32_t *)(fit + 5 * part);
+        gw.fitted = fit + 6 * part;
+        gw.points = (grid_point *)(fit + 6 * part + (size_t)align_up(65536));
+        gw.scratch = (grid_point *)((uint8_t *)gw.points + point_part);
+        gw.upper_size = 0;
+        gw.lower_size = 0;
         memset(gw.counts, 0, 65536 * 4);
         size_t fit_rows = (size_t)min_u64(shape[0], GRID_FIT_ROWS);
         size_t row_step = (size_t)(shape[0] / fit_rows);
@@ -1108,7 +1203,10 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
             offsets[j] = 0;
             any |= fit_column((const uint16_t *)values, fit_rows, row_step, (size_t)columns, j, &gw, &steps[j],
                               &offsets[j]);
-            inverse[j] = 1.0 / (double)steps[j];
+            factors[j] = (double)GRID_ONE / (double)steps[j];
+            factors[columns + j] = (double)offsets[j] / (double)steps[j];
+            factors[2 * columns + j] = (double)steps[j];
+            factors[3 * columns + j] = (double)offsets[j] + (double)(GRID_ONE / 2);
         }
         grid = any;
     }
@@ -1164,7 +1262,7 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         coded_tile coded, corrections;
         corrections.total = 0;
         if (grid) {
-            grid_codes((const uint16_t *)x, rows, (size_t)columns, steps, offsets, inverse, codes,
+            grid_codes((const uint16_t *)x, rows, (size_t)columns, steps, offsets, factors, codes,
                        plane_buffers[2], plane_buffers[3]);
             status = code_planes(context, plane_buffers + 2, 2, rows * (size_t)columns, correction_arena,
                                  slot_size, &corrections);
