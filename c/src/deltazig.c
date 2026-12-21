@@ -670,14 +670,15 @@ static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_
 }
 
 /*
- * Fitting a grid to each column of int16 values (section 8). The fit reads the
- * first GRID_FIT_ROWS rows of the chunk. A column is put on a grid if a step
- * of at least 2 and less than GRID_MAX_GAP puts at least 90% of those values
- * on it, and otherwise gets step 2^20 and offset 0, which give each value as
- * its own code.
+ * Fitting a grid to each column of int16 values (section 5.2). The fit reads at
+ * most GRID_FIT_ROWS rows, evenly spaced through the chunk. A column is put on
+ * a grid if a step of at least 2 and less than GRID_MAX_GAP puts at least half
+ * of those values on it, and otherwise gets step 2^20 and offset 0, which give
+ * each value as its own code.
  */
-#define GRID_FIT_ROWS 4096u
+#define GRID_FIT_ROWS 2048u
 #define GRID_MAX_GAP 256u
+#define GRID_STEP_PASSES 8
 
 typedef struct grid_point {
     int64_t low; /* the least offset, in units of 2^-20, whose grid holds the value at its code */
@@ -688,8 +689,49 @@ typedef struct grid_work {
     uint32_t *counts; /* 65536 counts, indexed by the value plus 2^15, all 0 between calls of fit_column */
     int32_t *values;  /* the distinct values of a column, in increasing order */
     uint32_t *weights;
+    int32_t *codes;   /* the code of each distinct value */
+    uint8_t *fitted;  /* whether each distinct value is used to refine the step */
     grid_point *points;
+    grid_point *scratch; /* the other buffer of the radix sort of points */
 } grid_work;
+
+/*
+ * Whether some offset puts every fitted value u, at its code c, on the grid
+ * of step S: true if the spread of u 2^20 - S c over the fitted values is less
+ * than 2^20. The spread is a convex function of S, so the steps for which this
+ * holds form an interval.
+ */
+static int fits(const grid_work *w, size_t m, int64_t S) {
+    int64_t low = INT64_MAX, high = INT64_MIN;
+    for (size_t i = 0; i < m; i++) {
+        if (w->fitted[i]) {
+            int64_t a = (int64_t)w->values[i] * GRID_ONE - S * w->codes[i];
+            low = a < low ? a : low;
+            high = a > high ? a : high;
+        }
+    }
+    return high - low < GRID_ONE;
+}
+
+/*
+ * The end of the interval of steps that fit, searched from S, for which fits
+ * holds, towards S + direction * range.
+ */
+static int64_t interval_end(const grid_work *w, size_t m, int64_t S, int64_t direction, int64_t range) {
+    int64_t inside = 0, outside = range; /* distances from S */
+    if (fits(w, m, S + direction * range)) {
+        return S + direction * range;
+    }
+    while (outside - inside > 1) {
+        int64_t middle = inside + (outside - inside) / 2;
+        if (fits(w, m, S + direction * middle)) {
+            inside = middle;
+        } else {
+            outside = middle;
+        }
+    }
+    return S + direction * inside;
+}
 
 static int compare_points(const void *p, const void *q) {
     int64_t a = ((const grid_point *)p)->low;
@@ -702,21 +744,57 @@ static double round_half_up(double x) {
 }
 
 /*
- * The value u is on the grid of step S and offset F at code c if
- * u 2^20 - 2^19 <= S c + F < u 2^20 + 2^19. With each distinct value at the
- * code nearest to it on the grid of the given step and origin, the offset that
- * puts the most values on the grid is the low end of the last of the windows
- * of width 2^20 that hold the most of those intervals' low ends. Returns the
- * number of values on the grid with that offset, and sets *offset to it.
+ * Sorts the first m points by low. A radix sort of three passes of 11 bits
+ * sorts the differences from the least low, which are less than 2^33 because
+ * each value lies within about half a step of its code. Few points, or wider
+ * differences, are sorted with qsort.
  */
-static uint64_t best_offset(const grid_work *w, size_t m, double origin, double step, int64_t S,
-                            int64_t *offset) {
+static void sort_points(const grid_work *w, size_t m) {
+    int64_t least = INT64_MAX, most = INT64_MIN;
     for (size_t i = 0; i < m; i++) {
-        int64_t c = (int64_t)round_half_up((w->values[i] - origin) / step);
-        w->points[i].low = (int64_t)w->values[i] * GRID_ONE - GRID_ONE / 2 - S * c;
+        least = w->points[i].low < least ? w->points[i].low : least;
+        most = w->points[i].low > most ? w->points[i].low : most;
+    }
+    if (m <= 256 || (uint64_t)(most - least) >> 33 != 0) {
+        qsort(w->points, m, sizeof(grid_point), compare_points);
+        return;
+    }
+    grid_point *from = w->points, *to = w->scratch;
+    for (unsigned shift = 0; shift < 33; shift += 11) {
+        size_t starts[2048] = {0};
+        for (size_t i = 0; i < m; i++) {
+            starts[((uint64_t)(from[i].low - least) >> shift) & 2047]++;
+        }
+        size_t sum = 0;
+        for (size_t d = 0; d < 2048; d++) {
+            size_t count = starts[d];
+            starts[d] = sum;
+            sum += count;
+        }
+        for (size_t i = 0; i < m; i++) {
+            to[starts[((uint64_t)(from[i].low - least) >> shift) & 2047]++] = from[i];
+        }
+        grid_point *swap = from;
+        from = to;
+        to = swap;
+    }
+    memcpy(w->points, from, m * sizeof(grid_point));
+}
+
+/*
+ * The value u is on the grid of step S and offset F at code c if
+ * u 2^20 - 2^19 <= S c + F < u 2^20 + 2^19. With each distinct value at its
+ * code in w->codes, the offset that puts the most values on the grid is the
+ * low end of the last of the windows of width 2^20 that hold the most of those
+ * intervals' low ends. Returns the number of values on the grid with that
+ * offset, and sets *offset to it.
+ */
+static uint64_t best_offset(const grid_work *w, size_t m, int64_t S, int64_t *offset) {
+    for (size_t i = 0; i < m; i++) {
+        w->points[i].low = (int64_t)w->values[i] * GRID_ONE - GRID_ONE / 2 - S * w->codes[i];
         w->points[i].count = w->weights[i];
     }
-    qsort(w->points, m, sizeof(grid_point), compare_points);
+    sort_points(w, m);
     uint64_t held = 0, best = 0;
     size_t start = 0;
     *offset = 0;
@@ -735,18 +813,21 @@ static uint64_t best_offset(const grid_work *w, size_t m, double origin, double 
 }
 
 /*
- * Fits the grid of column j of x, rows x columns int16 values. The step is
- * first estimated from the gaps between the column's neighboring distinct
- * values, then refined by a least-squares fit of the values to their codes,
- * over a range of codes that is doubled at each pass. The offset is the one
- * that, with the fitted step in fixed point, puts the most values on the grid.
- * Returns 1 and sets the step and the offset if the column is on a grid.
+ * Fits the grid of column j of x, an array of int16 values with the given
+ * number of columns, from rows 0, row_step, 2 row_step, ..., of which rows are
+ * read. The step is first estimated from the gaps between the column's
+ * neighboring distinct values, then by a least-squares fit of the values to
+ * their codes, over a range of codes that is doubled at each pass. The step in
+ * fixed point is then the one that puts the most values on the grid, found
+ * from the spread of the fitted values. The offset is the one that, with that
+ * step, puts the most values on the grid. Returns 1 and sets the step and the
+ * offset if the column is on a grid.
  */
-static int fit_column(const uint16_t *x, size_t rows, size_t columns, size_t j, const grid_work *w,
-                      uint32_t *step_out, uint32_t *offset_out) {
+static int fit_column(const uint16_t *x, size_t rows, size_t row_step, size_t columns, size_t j,
+                      const grid_work *w, uint32_t *step_out, uint32_t *offset_out) {
     unsigned lowest = 65535, highest = 0;
     for (size_t r = 0; r < rows; r++) {
-        unsigned v = (uint16_t)(x[r * columns + j] ^ 0x8000u);
+        unsigned v = (uint16_t)(x[r * row_step * columns + j] ^ 0x8000u);
         w->counts[v]++;
         lowest = v < lowest ? v : lowest;
         highest = v > highest ? v : highest;
@@ -758,12 +839,13 @@ static int fit_column(const uint16_t *x, size_t rows, size_t columns, size_t j, 
             w->values[m] = (int32_t)v - 32768;
             w->weights[m] = w->counts[v];
             total += w->counts[v];
-            if (w->weights[m] > w->weights[center]) {
-                center = m;
-            }
             w->counts[v] = 0;
             m++;
         }
+    }
+    /* The median value, which lies among many others. */
+    for (uint64_t below = 0; center < m && 2 * (below + w->weights[center]) < total; center++) {
+        below += w->weights[center];
     }
     if (m < 3) {
         return 0;
@@ -795,28 +877,37 @@ static int fit_column(const uint16_t *x, size_t rows, size_t columns, size_t j, 
     double step = sum / weight;
 
     /*
-     * Code 0 is the most common value. The fit widens from it, so that each
-     * pass assigns codes with a step that fits the codes nearer to it. While
-     * it widens, a value is fitted if it lies within a quarter of the step of
-     * the grid, because near code 0 the values of a step such as 12.02 are
-     * also on the grid of step 12, and only the farther values tell the two
-     * apart. Once the fit covers every value, only values within 0.6 of the
-     * grid are fitted, so that values off the grid do not move it.
+     * Code 0 is the median value. The fit widens from it, so that each pass
+     * assigns codes with a step that fits the codes nearer to it. The first
+     * pass fits at least 16 distinct values, or all of them. A value is fitted
+     * if it lies within a quarter of the step of the grid, because near code 0
+     * the values of a step such as 12.02 are also on the grid of step 12, and
+     * only the farther values, whose distance from the grid of step 12 can be
+     * well above 0.5, tell the two apart.
      */
     double origin = w->values[center];
     double reach = fmax(origin - w->values[0], w->values[m - 1] - origin);
     double half_width = 8 * step;
+    for (;;) {
+        size_t inside = 0;
+        for (size_t i = 0; i < m; i++) {
+            inside += fabs(w->values[i] - origin) <= half_width;
+        }
+        if (inside >= 16 || half_width > reach) {
+            break;
+        }
+        half_width *= 2;
+    }
     int final_passes = 0;
-    for (int pass = 0; pass < 64 && final_passes < 3; pass++) {
+    for (int pass = 0; pass < 64 && final_passes < 2; pass++) {
         double sw = 0, sc = 0, su = 0, scc = 0, scu = 0;
-        double tolerance = final_passes > 0 ? 0.6 : step / 4;
         for (size_t i = 0; i < m; i++) {
             double u = w->values[i];
             if (fabs(u - w->values[center]) > half_width) {
                 continue;
             }
             double c = round_half_up((u - origin) / step);
-            if (pass > 0 && fabs(u - step * c - origin) > tolerance) {
+            if (pass > 0 && fabs(u - step * c - origin) > step / 4) {
                 continue;
             }
             double n = w->weights[i];
@@ -842,36 +933,37 @@ static int fit_column(const uint16_t *x, size_t rows, size_t columns, size_t j, 
     }
 
     /*
-     * The least-squares step is refined among candidates spaced so that the
-     * farthest code moves by 0.05, within about four standard errors of the
-     * fit, which assume an error of 0.29 (that of rounding) in each distinct
-     * value. Each candidate is scored by the values that its best offset puts
-     * on the grid.
+     * Each value keeps the code of the least-squares fit. The values that the
+     * best offset puts on the grid of the current step are fitted, and the
+     * step is the least-squares step if it lies in the middle half of the
+     * interval of steps within 1/256 of it for which some offset puts every
+     * fitted value on the grid, and otherwise the nearer end of that middle
+     * half. The margin of a quarter of the interval keeps on the grid values
+     * at codes beyond those of the rows that the fit reads. This repeats until
+     * the step stays, at most GRID_STEP_PASSES times.
      */
-    double farthest = 1, spread = 0;
     for (size_t i = 0; i < m; i++) {
-        double c = round_half_up((w->values[i] - origin) / step);
-        farthest = fmax(farthest, fabs(c));
-        spread += c * c;
+        w->codes[i] = (int32_t)round_half_up((w->values[i] - origin) / step);
     }
-    double spacing = 0.05 / farthest;
-    int candidates = (int)fmin(32, ceil(4 * 0.29 / sqrt(spread) / spacing));
-    uint64_t best = 0;
-    int64_t S = 0, F = 0;
-    /* The candidates in order of their distance from the least-squares step, so that a tie keeps the nearer. */
-    for (int i = 0; i <= 2 * candidates; i++) {
-        int k = i % 2 ? -(i + 1) / 2 : i / 2;
-        double candidate = step + k * spacing;
-        int64_t candidate_S = (int64_t)round_half_up(candidate * (double)GRID_ONE);
-        int64_t candidate_F;
-        uint64_t held = best_offset(w, m, origin, candidate, candidate_S, &candidate_F);
-        if (held > best) {
-            best = held;
-            S = candidate_S;
-            F = candidate_F;
+    int64_t S0 = (int64_t)round_half_up(step * (double)GRID_ONE);
+    int64_t S = S0, F = 0;
+    uint64_t best = best_offset(w, m, S, &F);
+    for (int pass = 0; pass < GRID_STEP_PASSES; pass++) {
+        for (size_t i = 0; i < m; i++) {
+            int64_t low = (int64_t)w->values[i] * GRID_ONE - GRID_ONE / 2 - S * w->codes[i];
+            w->fitted[i] = low <= F && low > F - GRID_ONE;
         }
+        int64_t low_end = interval_end(w, m, S, -1, S0 / 256 - (S0 - S));
+        int64_t high_end = interval_end(w, m, S, 1, S0 / 256 + (S0 - S));
+        int64_t margin = (high_end - low_end) / 4;
+        int64_t next = S0 < low_end + margin ? low_end + margin : S0 > high_end - margin ? high_end - margin : S0;
+        if (next == S) {
+            break;
+        }
+        S = next;
+        best = best_offset(w, m, S, &F);
     }
-    if (10 * best < 9 * total) {
+    if (2 * best < total) {
         return 0;
     }
     /* An offset that differs by a multiple of S gives codes that differ by a constant, so F is taken modulo S. */
@@ -972,7 +1064,7 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     uint64_t base_size = (grid ? 2u : 1u) * planes * plane_buffer + row_buffer + (trial ? 2u : 1u) * arena_size;
     uint64_t codes_size = align_up(2 * tile_elements);
     uint64_t parameters_size = align_up(16 * columns);
-    uint64_t fit_size = align_up(65536 * 4) * 3 + align_up(65536 * sizeof(grid_point));
+    uint64_t fit_size = align_up(65536 * 4) * 4 + align_up(65536) + 2 * align_up(65536 * sizeof(grid_point));
     uint64_t work_size = base_size + (grid ? arena_size + codes_size + parameters_size + fit_size : 0);
     if (work_size > SIZE_MAX) {
         return DZ_ERROR_SIZE_LIMIT;
@@ -1001,15 +1093,21 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         offsets = steps + (size_t)columns;
         inverse = (double *)(offsets + (size_t)columns);
         uint8_t *fit = (uint8_t *)steps + (size_t)parameters_size;
-        grid_work gw = {(uint32_t *)fit, (int32_t *)(fit + align_up(65536 * 4)),
-                        (uint32_t *)(fit + 2 * align_up(65536 * 4)), (grid_point *)(fit + 3 * align_up(65536 * 4))};
+        size_t part = (size_t)align_up(65536 * 4);
+        grid_work gw = {(uint32_t *)fit, (int32_t *)(fit + part), (uint32_t *)(fit + 2 * part),
+                        (int32_t *)(fit + 3 * part), fit + 4 * part,
+                        (grid_point *)(fit + 4 * part + (size_t)align_up(65536)),
+                        (grid_point *)(fit + 4 * part + (size_t)align_up(65536) +
+                                       (size_t)align_up(65536 * sizeof(grid_point)))};
         memset(gw.counts, 0, 65536 * 4);
         size_t fit_rows = (size_t)min_u64(shape[0], GRID_FIT_ROWS);
+        size_t row_step = (size_t)(shape[0] / fit_rows);
         int any = 0;
         for (size_t j = 0; j < (size_t)columns; j++) {
             steps[j] = (uint32_t)GRID_ONE;
             offsets[j] = 0;
-            any |= fit_column((const uint16_t *)values, fit_rows, (size_t)columns, j, &gw, &steps[j], &offsets[j]);
+            any |= fit_column((const uint16_t *)values, fit_rows, row_step, (size_t)columns, j, &gw, &steps[j],
+                              &offsets[j]);
             inverse[j] = 1.0 / (double)steps[j];
         }
         grid = any;

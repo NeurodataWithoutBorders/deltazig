@@ -73,6 +73,18 @@ For a row of 384 values, the levels act on the first 384, 192, 96, 48, 24, 12, 6
 
 The inverse of a level computes e = l − (h >> 1) and o = h + e, and the levels are inverted from the last to the first.
 
+### 5.2 Values on a grid (an experiment of the grid branch)
+
+This section describes an experiment, which the reference decoder and the test files do not cover. It is measured in `DECISIONS.md`, "Recovering the codes of values on a grid".
+
+If bit 0 of flags is set, the chunk holds int16 values (dtype 0x11) as codes on a grid of each column. The header is followed by a step S_j and an offset F_j for each column j, each an unsigned 32-bit integer, in the order S_0, F_0, S_1, F_1, ..., so the header and these parameters take 24 + 8 × ndim + 8 × C bytes. Each tile has 2 × (w / 8) byte planes: the planes of the codes, which the transform of section 5 gives, then the planes of the zigzagged corrections, which are not transformed.
+
+A decoder computes the codes c of a tile as for a chunk without the flag, reads each code as a signed 16-bit integer, and reads the correction e from the planes of the corrections, with the inverse of the zigzag. The value is then
+
+v = floor((S_j × c + F_j + 2^19) / 2^20) + e, modulo 2^16,
+
+computed in 64-bit signed integers, in which S_j × c + F_j + 2^19 lies between −2^47 and 2^48. The decoded chunk is the same for any codes and corrections, so the choice of S_j, F_j and the codes belongs to the encoder. A column whose values are on no grid can have S_j = 2^20 and F_j = 0, which give each code as its value, with corrections of 0.
+
 ## 6. Byte layout
 
 All integers in the header and the tile directory are unsigned and little-endian.
@@ -88,7 +100,7 @@ An encoded chunk is the header, then the tile directory, then the payload.
 | 5 | 1 | version_minor | 1 |
 | 6 | 1 | dtype | Bits 0 and 1: log2 of the width in bytes (0 to 3). Bits 2 and 3: 0. Bit 4: 1 if signed. Bits 5 to 7: 0. The valid values are 0x00 to 0x03 (uint8 to uint64) and 0x10 to 0x13 (int8 to int64). |
 | 7 | 1 | ndim | Number of dimensions, 1 to 32 |
-| 8 | 4 | flags | Reserved, MUST be 0 |
+| 8 | 4 | flags | 0, or 1 for values on a grid with dtype 0x11 (section 5.2) |
 | 12 | 4 | block_rows | B |
 | 16 | 4 | group_columns | G |
 | 20 | 4 | reserved | MUST be 0 |
@@ -111,7 +123,7 @@ The directory has one entry for each tile, in the order of section 4. Each entry
 | 1 | mode | 0 or 1 (section 5) |
 | 5 × (w / 8) | planes | For each byte plane k = 0, ..., w / 8 − 1 (section 6.3): 1 byte of plane coding, then 4 bytes of the length of the plane's data in the payload |
 
-so an entry has 1 + 5 × (w / 8) bytes.
+so an entry has 1 + 5 × (w / 8) bytes. If flags is 1, the entry also has the planes of the corrections (section 5.2) after those of the codes, so it has 1 + 10 × (w / 8) bytes.
 
 ### 6.3 Payload
 
@@ -135,11 +147,11 @@ Encoded chunks may come from untrusted sources. A decoder MUST reject the chunk,
 
 1. The chunk is shorter than 24 bytes.
 2. The magic does not match, or the version is not supported (section 6.1).
-3. dtype is not one of the 8 valid values of section 6.1, a bit of flags or of the reserved field is set, ndim is 0 or above 32, or B is 0.
+3. dtype is not one of the 8 valid values of section 6.1, flags is neither 0 nor 1, flags is 1 with a dtype other than 0x11, a bit of the reserved field is set, ndim is 0 or above 32, or B is 0.
 4. The chunk is shorter than the header of 24 + 8 × ndim bytes.
 5. A dimension of the shape is 0, or the product of the shape or the decoded size in bytes exceeds 2^64 − 1.
 6. G differs from C, or a tile has R × Ct greater than 2^27.
-7. The size of the header and the directory exceeds 2^64 − 1, or the chunk is shorter than the header and the directory.
+7. The size of the header and the directory exceeds 2^64 − 1, or the chunk is shorter than the header, the parameters of section 5.2 if flags is 1, and the directory.
 8. A mode or a plane coding is not known.
 9. A stored plane has a length other than R × Ct, or a zero plane a length other than 0.
 10. The sum of the plane lengths differs from the length of the payload (no bytes may follow the last plane).
