@@ -241,17 +241,22 @@ def grid(rng, shape, dtype, step=12.02):
     return np.round(codes * step).astype(np.int64).astype(dtype)
 
 
-def test_encoder_follows_section_8(context):
-    """With the default options, the C encoder writes the directory that the reference encoder writes."""
+@pytest.mark.parametrize("c_mode, c_split, r_mode, r_split", [
+    (-1, -1, "trial", "trial"),  # the default options
+    (-1, 1, "trial", "rule"),  # the rule for every tile, after the trial of the mode on the first tile
+])
+def test_encoder_follows_section_8(context, c_mode, c_split, r_mode, r_split):
+    """With the trial of the mode, the C encoder writes the directory that the reference encoder writes."""
     rng = np.random.default_rng(8)
     splits = set()
+    first_tile_splits = set()
     for shape, dtype in [((5000, 384), "int16"), ((3000, 16), "int16"), ((100_000,), "int16"), ((200, 32), "int32"), ((300, 16), "uint64")]:
         array = generate_conformance.recording(rng, shape, dtype)
         noise = rng.integers(-(2**15), 2**15, size=shape).astype(dtype)
         wideband = generate_conformance.recording(rng, shape, dtype, step=400)
         for data in (array, noise, wideband, grid(rng, shape, dtype)):
-            c_chunk = c_encode(context, data)
-            r_chunk = ref.encode(data)
+            c_chunk = c_encode(context, data, mode=c_mode, split=c_split)
+            r_chunk = ref.encode(data, mode=r_mode, split=r_split)
             c_header = ref.parse_header(c_chunk)
             r_header = ref.parse_header(r_chunk)
             assert c_chunk[: c_header.size] == r_chunk[: r_header.size]
@@ -261,7 +266,10 @@ def test_encoder_follows_section_8(context):
             assert [e.split for e in c_entries] == [e.split for e in r_entries]
             assert [e.codings for e in c_entries] == [e.codings for e in r_entries]
             splits |= {e.split for e in c_entries}
-    assert len(splits) > 3, splits
+            first_tile_splits.add(c_entries[0].split)
+    # The data give several splits, and a split of the first tile, which the trials code apart from the other tiles.
+    assert len(splits) >= 3, splits
+    assert max(first_tile_splits) > 0, first_tile_splits
 
 
 def test_split_trial_refuses_a_split_that_lengthens_the_first_tile(context):

@@ -941,15 +941,22 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
                     kept = 1;
                 }
             }
-            if (status == DZ_OK && split_trial) {
+            if (status == DZ_OK && (split_trial || use_rule)) {
                 /*
-                 * The rule's tile is the kept tile if the rule gives s = 0, or
-                 * if the split makes the tile longer than its values, and then
-                 * the rule is used for the chunk without coding the tile again.
+                 * The tile is coded again with the rule's split, unless the
+                 * rule gives s = 0. The rule's tile is the kept tile if the
+                 * rule gives s = 0, or if the split makes the tile longer than
+                 * its values. With the trial of the split, the rule is used
+                 * for the chunk only if its tile is not longer than the kept
+                 * tile. With DZ_SPLIT_RULE, it is used for every tile.
                  */
                 size_t plane_size = rows * (size_t)columns;
-                /* code_tile with s = 0 leaves the planes unchanged, so they hold the last mode that was tried. */
-                if (!(trial && mode == 1)) {
+                /*
+                 * code_tile with s = 0 leaves the planes unchanged, so they
+                 * hold the last mode that was coded: mode 1 after the trial of
+                 * the mode, and the fixed mode otherwise.
+                 */
+                if (trial && mode == 0) {
                     transform_tile(x, rows, (size_t)columns, planes, mode, plane_buffers, row);
                 }
                 unsigned split = recommended_split(plane_buffers, planes, plane_size);
@@ -959,7 +966,7 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
                     status = code_tile(context, plane_buffers, plane_size, planes, split, arenas[1 - kept],
                                        slot_size, &with_rule);
                     if (status == DZ_OK && with_rule.total <= (uint64_t)plane_size * planes) {
-                        use_rule = with_rule.total <= coded.total;
+                        use_rule = !split_trial || with_rule.total <= coded.total;
                         if (use_rule) {
                             coded = with_rule;
                         }
