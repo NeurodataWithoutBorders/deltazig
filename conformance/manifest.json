@@ -463,7 +463,7 @@
   },
   {
    "name": "recommended_settings",
-   "description": "B and the mode chosen as section 8 recommends",
+   "description": "B, the mode and the split chosen as section 8 recommends",
    "chunk": "valid/recommended_settings.dzig",
    "array": "valid/recommended_settings.npy"
   },
@@ -563,6 +563,378 @@
    "description": "a chunk of 32 dimensions, the most that section 6.1 allows, of shape (6, 1, ..., 1, 3)",
    "chunk": "valid/ndim_32.dzig",
    "array": "valid/ndim_32.npy"
+  },
+  {
+   "name": "uint8_split1",
+   "description": "uint8, split 1, mode 1, one tile of 185 values",
+   "chunk": "valid/uint8_split1.dzig",
+   "array": "valid/uint8_split1.npy"
+  },
+  {
+   "name": "uint8_split2",
+   "description": "uint8, split 2, mode 0, one tile of 185 values",
+   "chunk": "valid/uint8_split2.dzig",
+   "array": "valid/uint8_split2.npy"
+  },
+  {
+   "name": "uint8_split3",
+   "description": "uint8, split 3, mode 1, one tile of 185 values",
+   "chunk": "valid/uint8_split3.dzig",
+   "array": "valid/uint8_split3.npy"
+  },
+  {
+   "name": "uint8_split4",
+   "description": "uint8, split 4, mode 0, one tile of 185 values",
+   "chunk": "valid/uint8_split4.dzig",
+   "array": "valid/uint8_split4.npy"
+  },
+  {
+   "name": "uint8_split5",
+   "description": "uint8, split 5, mode 1, one tile of 185 values",
+   "chunk": "valid/uint8_split5.dzig",
+   "array": "valid/uint8_split5.npy"
+  },
+  {
+   "name": "uint8_split6",
+   "description": "uint8, split 6, mode 0, one tile of 185 values",
+   "chunk": "valid/uint8_split6.dzig",
+   "array": "valid/uint8_split6.npy"
+  },
+  {
+   "name": "uint8_split7",
+   "description": "uint8, split 7, mode 1, one tile of 185 values",
+   "chunk": "valid/uint8_split7.dzig",
+   "array": "valid/uint8_split7.npy"
+  },
+  {
+   "name": "int8_split1",
+   "description": "int8, split 1, mode 1, one tile of 185 values",
+   "chunk": "valid/int8_split1.dzig",
+   "array": "valid/int8_split1.npy"
+  },
+  {
+   "name": "int8_split2",
+   "description": "int8, split 2, mode 0, one tile of 185 values",
+   "chunk": "valid/int8_split2.dzig",
+   "array": "valid/int8_split2.npy"
+  },
+  {
+   "name": "int8_split3",
+   "description": "int8, split 3, mode 1, one tile of 185 values",
+   "chunk": "valid/int8_split3.dzig",
+   "array": "valid/int8_split3.npy"
+  },
+  {
+   "name": "int8_split4",
+   "description": "int8, split 4, mode 0, one tile of 185 values",
+   "chunk": "valid/int8_split4.dzig",
+   "array": "valid/int8_split4.npy"
+  },
+  {
+   "name": "int8_split5",
+   "description": "int8, split 5, mode 1, one tile of 185 values",
+   "chunk": "valid/int8_split5.dzig",
+   "array": "valid/int8_split5.npy"
+  },
+  {
+   "name": "int8_split6",
+   "description": "int8, split 6, mode 0, one tile of 185 values",
+   "chunk": "valid/int8_split6.dzig",
+   "array": "valid/int8_split6.npy"
+  },
+  {
+   "name": "int8_split7",
+   "description": "int8, split 7, mode 1, one tile of 185 values",
+   "chunk": "valid/int8_split7.dzig",
+   "array": "valid/int8_split7.npy"
+  },
+  {
+   "name": "uint16_split1",
+   "description": "uint16, split 1, mode 1, one tile of 185 values",
+   "chunk": "valid/uint16_split1.dzig",
+   "array": "valid/uint16_split1.npy"
+  },
+  {
+   "name": "uint16_split2",
+   "description": "uint16, split 2, mode 0, one tile of 185 values",
+   "chunk": "valid/uint16_split2.dzig",
+   "array": "valid/uint16_split2.npy"
+  },
+  {
+   "name": "uint16_split3",
+   "description": "uint16, split 3, mode 1, one tile of 185 values",
+   "chunk": "valid/uint16_split3.dzig",
+   "array": "valid/uint16_split3.npy"
+  },
+  {
+   "name": "uint16_split4",
+   "description": "uint16, split 4, mode 0, one tile of 185 values",
+   "chunk": "valid/uint16_split4.dzig",
+   "array": "valid/uint16_split4.npy"
+  },
+  {
+   "name": "uint16_split5",
+   "description": "uint16, split 5, mode 1, one tile of 185 values",
+   "chunk": "valid/uint16_split5.dzig",
+   "array": "valid/uint16_split5.npy"
+  },
+  {
+   "name": "uint16_split6",
+   "description": "uint16, split 6, mode 0, one tile of 185 values",
+   "chunk": "valid/uint16_split6.dzig",
+   "array": "valid/uint16_split6.npy"
+  },
+  {
+   "name": "uint16_split7",
+   "description": "uint16, split 7, mode 1, one tile of 185 values",
+   "chunk": "valid/uint16_split7.dzig",
+   "array": "valid/uint16_split7.npy"
+  },
+  {
+   "name": "int16_split1",
+   "description": "int16, split 1, mode 1, one tile of 185 values",
+   "chunk": "valid/int16_split1.dzig",
+   "array": "valid/int16_split1.npy"
+  },
+  {
+   "name": "int16_split2",
+   "description": "int16, split 2, mode 0, one tile of 185 values",
+   "chunk": "valid/int16_split2.dzig",
+   "array": "valid/int16_split2.npy"
+  },
+  {
+   "name": "int16_split3",
+   "description": "int16, split 3, mode 1, one tile of 185 values",
+   "chunk": "valid/int16_split3.dzig",
+   "array": "valid/int16_split3.npy"
+  },
+  {
+   "name": "int16_split4",
+   "description": "int16, split 4, mode 0, one tile of 185 values",
+   "chunk": "valid/int16_split4.dzig",
+   "array": "valid/int16_split4.npy"
+  },
+  {
+   "name": "int16_split5",
+   "description": "int16, split 5, mode 1, one tile of 185 values",
+   "chunk": "valid/int16_split5.dzig",
+   "array": "valid/int16_split5.npy"
+  },
+  {
+   "name": "int16_split6",
+   "description": "int16, split 6, mode 0, one tile of 185 values",
+   "chunk": "valid/int16_split6.dzig",
+   "array": "valid/int16_split6.npy"
+  },
+  {
+   "name": "int16_split7",
+   "description": "int16, split 7, mode 1, one tile of 185 values",
+   "chunk": "valid/int16_split7.dzig",
+   "array": "valid/int16_split7.npy"
+  },
+  {
+   "name": "uint32_split1",
+   "description": "uint32, split 1, mode 1, one tile of 185 values",
+   "chunk": "valid/uint32_split1.dzig",
+   "array": "valid/uint32_split1.npy"
+  },
+  {
+   "name": "uint32_split2",
+   "description": "uint32, split 2, mode 0, one tile of 185 values",
+   "chunk": "valid/uint32_split2.dzig",
+   "array": "valid/uint32_split2.npy"
+  },
+  {
+   "name": "uint32_split3",
+   "description": "uint32, split 3, mode 1, one tile of 185 values",
+   "chunk": "valid/uint32_split3.dzig",
+   "array": "valid/uint32_split3.npy"
+  },
+  {
+   "name": "uint32_split4",
+   "description": "uint32, split 4, mode 0, one tile of 185 values",
+   "chunk": "valid/uint32_split4.dzig",
+   "array": "valid/uint32_split4.npy"
+  },
+  {
+   "name": "uint32_split5",
+   "description": "uint32, split 5, mode 1, one tile of 185 values",
+   "chunk": "valid/uint32_split5.dzig",
+   "array": "valid/uint32_split5.npy"
+  },
+  {
+   "name": "uint32_split6",
+   "description": "uint32, split 6, mode 0, one tile of 185 values",
+   "chunk": "valid/uint32_split6.dzig",
+   "array": "valid/uint32_split6.npy"
+  },
+  {
+   "name": "uint32_split7",
+   "description": "uint32, split 7, mode 1, one tile of 185 values",
+   "chunk": "valid/uint32_split7.dzig",
+   "array": "valid/uint32_split7.npy"
+  },
+  {
+   "name": "int32_split1",
+   "description": "int32, split 1, mode 1, one tile of 185 values",
+   "chunk": "valid/int32_split1.dzig",
+   "array": "valid/int32_split1.npy"
+  },
+  {
+   "name": "int32_split2",
+   "description": "int32, split 2, mode 0, one tile of 185 values",
+   "chunk": "valid/int32_split2.dzig",
+   "array": "valid/int32_split2.npy"
+  },
+  {
+   "name": "int32_split3",
+   "description": "int32, split 3, mode 1, one tile of 185 values",
+   "chunk": "valid/int32_split3.dzig",
+   "array": "valid/int32_split3.npy"
+  },
+  {
+   "name": "int32_split4",
+   "description": "int32, split 4, mode 0, one tile of 185 values",
+   "chunk": "valid/int32_split4.dzig",
+   "array": "valid/int32_split4.npy"
+  },
+  {
+   "name": "int32_split5",
+   "description": "int32, split 5, mode 1, one tile of 185 values",
+   "chunk": "valid/int32_split5.dzig",
+   "array": "valid/int32_split5.npy"
+  },
+  {
+   "name": "int32_split6",
+   "description": "int32, split 6, mode 0, one tile of 185 values",
+   "chunk": "valid/int32_split6.dzig",
+   "array": "valid/int32_split6.npy"
+  },
+  {
+   "name": "int32_split7",
+   "description": "int32, split 7, mode 1, one tile of 185 values",
+   "chunk": "valid/int32_split7.dzig",
+   "array": "valid/int32_split7.npy"
+  },
+  {
+   "name": "uint64_split1",
+   "description": "uint64, split 1, mode 1, one tile of 185 values",
+   "chunk": "valid/uint64_split1.dzig",
+   "array": "valid/uint64_split1.npy"
+  },
+  {
+   "name": "uint64_split2",
+   "description": "uint64, split 2, mode 0, one tile of 185 values",
+   "chunk": "valid/uint64_split2.dzig",
+   "array": "valid/uint64_split2.npy"
+  },
+  {
+   "name": "uint64_split3",
+   "description": "uint64, split 3, mode 1, one tile of 185 values",
+   "chunk": "valid/uint64_split3.dzig",
+   "array": "valid/uint64_split3.npy"
+  },
+  {
+   "name": "uint64_split4",
+   "description": "uint64, split 4, mode 0, one tile of 185 values",
+   "chunk": "valid/uint64_split4.dzig",
+   "array": "valid/uint64_split4.npy"
+  },
+  {
+   "name": "uint64_split5",
+   "description": "uint64, split 5, mode 1, one tile of 185 values",
+   "chunk": "valid/uint64_split5.dzig",
+   "array": "valid/uint64_split5.npy"
+  },
+  {
+   "name": "uint64_split6",
+   "description": "uint64, split 6, mode 0, one tile of 185 values",
+   "chunk": "valid/uint64_split6.dzig",
+   "array": "valid/uint64_split6.npy"
+  },
+  {
+   "name": "uint64_split7",
+   "description": "uint64, split 7, mode 1, one tile of 185 values",
+   "chunk": "valid/uint64_split7.dzig",
+   "array": "valid/uint64_split7.npy"
+  },
+  {
+   "name": "int64_split1",
+   "description": "int64, split 1, mode 1, one tile of 185 values",
+   "chunk": "valid/int64_split1.dzig",
+   "array": "valid/int64_split1.npy"
+  },
+  {
+   "name": "int64_split2",
+   "description": "int64, split 2, mode 0, one tile of 185 values",
+   "chunk": "valid/int64_split2.dzig",
+   "array": "valid/int64_split2.npy"
+  },
+  {
+   "name": "int64_split3",
+   "description": "int64, split 3, mode 1, one tile of 185 values",
+   "chunk": "valid/int64_split3.dzig",
+   "array": "valid/int64_split3.npy"
+  },
+  {
+   "name": "int64_split4",
+   "description": "int64, split 4, mode 0, one tile of 185 values",
+   "chunk": "valid/int64_split4.dzig",
+   "array": "valid/int64_split4.npy"
+  },
+  {
+   "name": "int64_split5",
+   "description": "int64, split 5, mode 1, one tile of 185 values",
+   "chunk": "valid/int64_split5.dzig",
+   "array": "valid/int64_split5.npy"
+  },
+  {
+   "name": "int64_split6",
+   "description": "int64, split 6, mode 0, one tile of 185 values",
+   "chunk": "valid/int64_split6.dzig",
+   "array": "valid/int64_split6.npy"
+  },
+  {
+   "name": "int64_split7",
+   "description": "int64, split 7, mode 1, one tile of 185 values",
+   "chunk": "valid/int64_split7.dzig",
+   "array": "valid/int64_split7.npy"
+  },
+  {
+   "name": "mixed_splits",
+   "description": "tiles with splits 0, 3 and 7, in modes 1, 0 and 1",
+   "chunk": "valid/mixed_splits.dzig",
+   "array": "valid/mixed_splits.npy"
+  },
+  {
+   "name": "recommended_split",
+   "description": "B, the mode and the split chosen as section 8 recommends, for differences of a few hundred",
+   "chunk": "valid/recommended_split.dzig",
+   "array": "valid/recommended_split.npy"
+  },
+  {
+   "name": "split_zero_planes",
+   "description": "int32, split 5, whose planes 2 and 3 are zero planes",
+   "chunk": "valid/split_zero_planes.dzig",
+   "array": "valid/split_zero_planes.npy"
+  },
+  {
+   "name": "split_stored_planes",
+   "description": "int16, split 4, every plane stored",
+   "chunk": "valid/split_stored_planes.dzig",
+   "array": "valid/split_stored_planes.npy"
+  },
+  {
+   "name": "split_discarded_bits_set",
+   "description": "int16, split 3, with the 3 high bits of every high part set in a stored plane 1, which the shift discards",
+   "chunk": "valid/split_discarded_bits_set.dzig",
+   "array": "valid/split_discarded_bits_set.npy"
+  },
+  {
+   "name": "split_unused_bits_set",
+   "description": "int16, split 3, 185 values, with the 5 unused bits of the last byte of the low bits set",
+   "chunk": "valid/split_unused_bits_set.dzig",
+   "array": "valid/split_unused_bits_set.npy"
   }
  ],
  "invalid": [
@@ -791,8 +1163,26 @@
   {
    "name": "mode_255",
    "condition": 8,
-   "description": "tile 2 has mode 255",
+   "description": "tile 2 has the transform byte 255",
    "chunk": "invalid/mode_255.dzig"
+  },
+  {
+   "name": "transform_bit_5",
+   "condition": 8,
+   "description": "tile 1 has the transform byte 0x21: mode 1, split 0 and bit 5 set",
+   "chunk": "invalid/transform_bit_5.dzig"
+  },
+  {
+   "name": "transform_bit_7",
+   "condition": 8,
+   "description": "tile 1 has the transform byte 0x81: mode 1, split 0 and bit 7 set",
+   "chunk": "invalid/transform_bit_7.dzig"
+  },
+  {
+   "name": "mode_3_split_7",
+   "condition": 8,
+   "description": "tile 0 has the transform byte 0x1F: mode 3, which is reserved, and split 7",
+   "chunk": "invalid/mode_3_split_7.dzig"
   },
   {
    "name": "coding_3",
@@ -847,6 +1237,24 @@
    "condition": 10,
    "description": "the payload is missing",
    "chunk": "invalid/payload_empty.dzig"
+  },
+  {
+   "name": "split_without_low_bits",
+   "condition": 10,
+   "description": "tile 1 has split 3 in its transform byte, and the payload holds no low bits for it, so it is 600 bytes short",
+   "chunk": "invalid/split_without_low_bits.dzig"
+  },
+  {
+   "name": "low_bits_without_split",
+   "condition": 10,
+   "description": "tile 1 was encoded with split 2 and its transform byte has split 0, so 400 bytes of low bits are left over",
+   "chunk": "invalid/low_bits_without_split.dzig"
+  },
+  {
+   "name": "split_low_bits_short",
+   "condition": 10,
+   "description": "tile 1 has split 2, and the last byte of the payload is missing",
+   "chunk": "invalid/split_low_bits_short.dzig"
   },
   {
    "name": "zstd_empty",

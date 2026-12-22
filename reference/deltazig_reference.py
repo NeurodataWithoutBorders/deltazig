@@ -23,6 +23,7 @@ MAX_TILE_ELEMENTS = 2**27
 MAX_U64 = 2**64 - 1
 
 MODES = (0, 1)
+SPLITS = tuple(range(8))
 
 CODING_STORED = 0
 CODING_ZERO = 1
@@ -42,9 +43,9 @@ CONDITIONS = {
     5: "a dimension is 0, or the number of elements or the decoded size exceeds 2^64 - 1",
     6: "group_columns differs from C, or a tile has more than 2^27 elements",
     7: "the header and the directory exceed 2^64 - 1 bytes, or the chunk is shorter than them",
-    8: "a mode or a plane coding is not known",
+    8: "a mode or a plane coding is not known, or one of bits 5 to 7 of a transform byte is set",
     9: "a stored plane has a length other than R x Ct, or a zero plane a length other than 0",
-    10: "the sum of the plane lengths differs from the length of the payload",
+    10: "the sum of the lengths of the low bits and the planes differs from the length of the payload",
     11: "a zstd plane does not meet the conditions of section 6.3",
 }
 
@@ -173,18 +174,52 @@ def transform_tile(x, mode):
 
 
 def inverse_transform_tile(z, mode):
-    """The inverse of section 5, which returns the tile x."""
+    """The inverse of section 5, steps 1 to 3, which returns the tile x."""
     y = unzigzag(z)
     if mode == 1:
         haar_inverse(y)
     return np.cumsum(y, axis=0, dtype=y.dtype)
 
 
-# Section 6.3: byte planes.
+def split(z, s):
+    """Section 5, step 4: the low bits l and the high parts h of the zigzagged values z."""
+    s = z.dtype.type(s)
+    return z & ((z.dtype.type(1) << s) - z.dtype.type(1)), z >> s
+
+
+def unsplit(h, l, s):
+    """The inverse of section 5, step 4. The shift of the unsigned w-bit values discards the s high bits of h."""
+    return (h << h.dtype.type(s)) | l
+
+
+# Section 6.3: the low bits and the byte planes.
+
+
+def low_bits_length(values, s):
+    """The number of bytes of the low bits of a tile of the given number of values."""
+    return ceil_div(values * s, 8)
+
+
+def pack_low_bits(l, s):
+    """The bytes of the low bits l, bit j of value n at bit n s + j, and 0 in the bits after the last value."""
+    bits = np.zeros(l.size * s, dtype=np.uint8)
+    flat = l.reshape(-1).astype(np.uint64)
+    for j in range(s):
+        bits[j::s] = (flat >> np.uint64(j)) & np.uint64(1)
+    return np.packbits(bits, bitorder="little").tobytes()
+
+
+def unpack_low_bits(data, values, s, dtype):
+    """The low bits of the given number of values, from their bytes. The bits after the last value are ignored."""
+    bits = np.unpackbits(np.frombuffer(data, dtype=np.uint8), bitorder="little")[: values * s].astype(np.uint64)
+    l = np.zeros(values, dtype=np.uint64)
+    for j in range(s):
+        l |= bits[j::s] << np.uint64(j)
+    return l.astype(dtype)
 
 
 def byte_planes(z):
-    """The byte planes of a tile of zigzagged values, plane 0 first."""
+    """The byte planes of a tile of high parts (the zigzagged values if s = 0), plane 0 first."""
     as_bytes = z.reshape(-1).view(np.uint8).reshape(-1, z.dtype.itemsize)
     return [as_bytes[:, k].tobytes() for k in range(z.dtype.itemsize)]
 
@@ -346,11 +381,13 @@ def parse_header(chunk):
 
 
 class DirectoryEntry:
-    def __init__(self, mode, codings, lengths, offset):
+    def __init__(self, mode, split, codings, lengths, offset, low_length):
         self.mode = mode
+        self.split = split
         self.codings = codings
         self.lengths = lengths
         self.offset = offset
+        self.low_length = low_length
 
 
 def parse_directory(chunk, header):
@@ -367,18 +404,21 @@ def parse_directory(chunk, header):
     raw_entries = []
     for t in range(tiles):
         start = header.size + t * entry_size
-        mode = chunk[start]
+        transform = chunk[start]
         codings = []
         lengths = []
         for k in range(nbytes):
             coding, length = struct.unpack_from("<BI", chunk, start + 1 + 5 * k)
             codings.append(coding)
             lengths.append(length)
-        raw_entries.append((mode, codings, lengths))
+        raw_entries.append((transform, codings, lengths))
 
-    for t, (mode, codings, _) in enumerate(raw_entries):
+    for t, (transform, codings, _) in enumerate(raw_entries):
+        mode = transform & 0b11
         if mode not in MODES:
             raise DecodeError(8, f"tile {t} has mode {mode}")
+        if transform >> 5:
+            raise DecodeError(8, f"tile {t} has the transform byte 0x{transform:02x}, with one of bits 5 to 7 set")
         for k, coding in enumerate(codings):
             if coding not in CODINGS:
                 raise DecodeError(8, f"plane {k} of tile {t} has coding {coding}")
@@ -392,16 +432,17 @@ def parse_directory(chunk, header):
             if coding == CODING_ZERO and length != 0:
                 raise DecodeError(9, f"zero plane {k} of tile {t} has length {length}")
 
-    total = sum(sum(lengths) for _, _, lengths in raw_entries)
+    low_lengths = [low_bits_length(shape[0] * shape[1], transform >> 2) for (transform, _, _), shape in zip(raw_entries, shapes)]
+    total = sum(low_lengths) + sum(sum(lengths) for _, _, lengths in raw_entries)
     payload = len(chunk) - directory_end
     if total != payload:
-        raise DecodeError(10, f"the planes take {total} bytes, and the payload has {payload}")
+        raise DecodeError(10, f"the low bits and the planes take {total} bytes, and the payload has {payload}")
 
     entries = []
     offset = directory_end
-    for mode, codings, lengths in raw_entries:
-        entries.append(DirectoryEntry(mode, codings, lengths, offset))
-        offset += sum(lengths)
+    for (transform, codings, lengths), low_length in zip(raw_entries, low_lengths):
+        entries.append(DirectoryEntry(transform & 0b11, transform >> 2, codings, lengths, offset, low_length))
+        offset += low_length + sum(lengths)
     return entries
 
 
@@ -424,12 +465,15 @@ def decode(chunk):
     shapes = tile_shapes(header.shape[0], header.columns, header.block_rows)
     for t, (entry, shape) in enumerate(zip(entries, shapes)):
         plane_size = shape[0] * shape[1]
+        low_data = chunk[entry.offset : entry.offset + entry.low_length]
         planes = []
-        offset = entry.offset
+        offset = entry.offset + entry.low_length
         for coding, length in zip(entry.codings, entry.lengths):
             planes.append(decode_plane(chunk, coding, offset, length, plane_size))
             offset += length
-        z = from_byte_planes(planes, shape, header.nbytes)
+        h = from_byte_planes(planes, shape, header.nbytes)
+        l = unpack_low_bits(low_data, plane_size, entry.split, unsigned).reshape(shape)
+        z = unsplit(h, l, entry.split)
         first_row = t * header.block_rows
         rows[first_row : first_row + shape[0]] = inverse_transform_tile(z, entry.mode)
     return rows.view(header.dtype).reshape(header.shape)
@@ -463,20 +507,61 @@ def recommended_plane_coding(plane, level=ZSTD_LEVEL, checksum=False):
     return CODING_STORED, plane
 
 
-def encode_tile(x, mode, code_plane):
-    """The directory entry and the plane data of one tile."""
-    planes = byte_planes(transform_tile(x, mode))
-    coded = [code_plane(plane) for plane in planes]
-    entry = bytes([mode]) + b"".join(struct.pack("<BI", coding, len(data)) for coding, data in coded)
-    return entry, b"".join(data for _, data in coded)
+def split_rule(z):
+    """The split that section 8 recommends for a tile of zigzagged values z, before the limit on the tile's length."""
+    n = z.size
+    s = 0
+    while s < 7 and 100 * int(np.count_nonzero((z >> z.dtype.type(s)) >= 256)) > n:
+        s += 1
+    while s > 0:
+        low = (z & z.dtype.type((1 << s) - 1)).reshape(-1).astype(np.intp)
+        squares = sum(int(c) * int(c) for c in np.bincount(low, minlength=1 << s))
+        if (1 << s) * squares <= n * n + n * n // 8:
+            break
+        s -= 1
+    return s
 
 
-def encode(array, block_rows=None, mode="trial", code_plane=None):
+def encode_tile(x, mode, split_choice, code_plane):
+    """The directory entry and the data of one tile. split_choice is a split from 0 to 7 or "rule" (section 8)."""
+    z = transform_tile(x, mode)
+    s = split_rule(z) if split_choice == "rule" else split_choice
+    entry, data = encode_split_tile(z, mode, s, code_plane)
+    if split_choice == "rule" and s > 0 and len(data) > x.nbytes:
+        entry, data = encode_split_tile(z, mode, 0, code_plane)
+    return entry, data
+
+
+def encode_split_tile(z, mode, s, code_plane):
+    l, h = split(z, s)
+    coded = [code_plane(plane) for plane in byte_planes(h)]
+    entry = bytes([mode + 4 * s]) + b"".join(struct.pack("<BI", coding, len(data)) for coding, data in coded)
+    return entry, pack_low_bits(l, s) + b"".join(data for _, data in coded)
+
+
+def per_tile(choice, allowed, tiles, what):
+    """The choice of each tile: one allowed value for every tile, or a sequence of one for each tile."""
+    if choice in allowed:
+        return [choice] * tiles
+    try:
+        choices = list(choice)
+    except TypeError:
+        raise ValueError(f"{what} {choice!r} is not one of {allowed} or a sequence of them") from None
+    if len(choices) != tiles:
+        raise ValueError(f"{len(choices)} values of {what} for {tiles} tiles")
+    if any(c not in allowed for c in choices):
+        raise ValueError(f"the values of {what} {choices} are not all in {allowed}")
+    return choices
+
+
+def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial"):
     """Encode a NumPy array of integers as a chunk.
 
     block_rows is B, by default the value of section 8. mode is 0, 1, "trial"
-    (section 8), or a sequence with the mode of each tile. code_plane maps the
-    bytes of a plane to a (coding, data) pair, by default as in section 8.
+    (section 8), or a sequence with the mode of each tile. split is a split
+    from 0 to 7, "rule" or "trial" (section 8), or a sequence with the split
+    of each tile, each a split or "rule". code_plane maps the bytes of a plane
+    to a (coding, data) pair, by default as in section 8.
     """
     array = np.asarray(array)
     if array.ndim < 1 or array.ndim > MAX_NDIM:
@@ -499,28 +584,25 @@ def encode(array, block_rows=None, mode="trial", code_plane=None):
 
     shapes = tile_shapes(array.shape[0], columns, block_rows)
     tiles = [rows[t * block_rows : t * block_rows + shape[0]] for t, shape in enumerate(shapes)]
+    # The trials of section 8 code the first tile more than once, so they use a coder without state.
     if mode == "trial":
-        lengths = [len(encode_tile(tiles[0], m, code_plane)[1]) for m in MODES]
+        lengths = [len(encode_tile(tiles[0], m, 0, recommended_plane_coding)[1]) for m in MODES]
         modes = [0 if lengths[0] <= lengths[1] else 1] * len(tiles)
-    elif mode in MODES:
-        modes = [mode] * len(tiles)
     else:
-        try:
-            modes = list(mode)
-        except TypeError:
-            raise ValueError(f"mode {mode!r} is not 0, 1, \"trial\" or a sequence of modes") from None
-        if len(modes) != len(tiles):
-            raise ValueError(f"{len(modes)} modes for {len(tiles)} tiles")
-        if any(m not in MODES for m in modes):
-            raise ValueError(f"the modes {modes} are not all 0 or 1")
+        modes = per_tile(mode, MODES, len(tiles), "mode")
+    if split == "trial":
+        lengths = [len(encode_tile(tiles[0], modes[0], c, recommended_plane_coding)[1]) for c in ("rule", 0)]
+        splits = ["rule" if lengths[0] <= lengths[1] else 0] * len(tiles)
+    else:
+        splits = per_tile(split, SPLITS + ("rule",), len(tiles), "split")
 
     header = MAGIC + bytes([VERSION_MAJOR, VERSION_MINOR, dtype_code, array.ndim])
     header += struct.pack("<4I", 0, block_rows, columns, 0)
     header += struct.pack(f"<{array.ndim}Q", *array.shape)
     entries = []
     payload = []
-    for tile, tile_mode in zip(tiles, modes):
-        entry, data = encode_tile(tile, tile_mode, code_plane)
+    for tile, tile_mode, tile_split in zip(tiles, modes, splits):
+        entry, data = encode_tile(tile, tile_mode, tile_split, code_plane)
         entries.append(entry)
         payload.append(data)
     return header + b"".join(entries) + b"".join(payload)
