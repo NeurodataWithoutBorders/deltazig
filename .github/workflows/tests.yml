@@ -83,7 +83,7 @@ jobs:
       - name: C library and reference tests on a 32-bit system
         run: |
           make -C c clean
-          docker run --rm --platform linux/386 -v "$PWD:/src" -w /src debian:bookworm bash -c '
+          docker run --rm --platform linux/386 --network host -v "$PWD:/src" -w /src debian:bookworm bash -c '
             apt-get update -qq &&
             apt-get install -y -qq gcc make pkg-config libzstd-dev python3-numpy python3-zstandard python3-pytest >/dev/null &&
             make -C c test PYTHON=python3 &&
