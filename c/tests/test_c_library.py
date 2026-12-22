@@ -39,6 +39,7 @@ class EncodeOptions(ctypes.Structure):
         ("mode", ctypes.c_int),
         ("zstd_level", ctypes.c_int),
         ("zstd_checksum", ctypes.c_int),
+        ("split", ctypes.c_int),
         ("grid", ctypes.c_int),
     ]
 
@@ -85,7 +86,7 @@ def c_decode(context, chunk):
     return status, (out if status == 0 else None)
 
 
-def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, grid=0):
+def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, split=-1, grid=0):
     array = np.ascontiguousarray(array.astype(array.dtype.newbyteorder("<")))
     shape = (ctypes.c_uint64 * array.ndim)(*array.shape)
     dtype_code = ref.code_from_dtype(array.dtype)
@@ -94,7 +95,7 @@ def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, grid=0)
     assert bound > 0
     out = ctypes.create_string_buffer(bound)
     size = ctypes.c_size_t()
-    options = EncodeOptions(block_rows, mode, level, checksum, grid)
+    options = EncodeOptions(block_rows, mode, level, checksum, split, grid)
     status = LIBRARY.dz_encode(context, array.ctypes.data, dtype_code, array.ndim, shape, ctypes.byref(options), out, bound, ctypes.byref(size))
     assert status == 0, status
     return out.raw[: size.value]
@@ -239,22 +240,56 @@ def test_encoder_round_trip(context, dtype):
     assert frames > 0
 
 
-def test_encoder_follows_section_8(context):
-    """With the default options, the C encoder writes the directory that the reference encoder writes."""
+def grid(rng, shape, dtype, step=12.02):
+    """Noise of a few codes, like the Neuropixels AP band, rescaled by a step that is not an integer and rounded."""
+    codes = np.round(rng.normal(0, 3, size=shape))
+    return np.round(codes * step).astype(np.int64).astype(dtype)
+
+
+@pytest.mark.parametrize("c_mode, c_split, r_mode, r_split", [
+    (-1, -1, "trial", "trial"),  # the default options
+    (-1, 1, "trial", "rule"),  # the rule for every tile, after the trial of the mode on the first tile
+])
+def test_encoder_follows_section_8(context, c_mode, c_split, r_mode, r_split):
+    """With the trial of the mode, the C encoder writes the directory that the reference encoder writes."""
     rng = np.random.default_rng(8)
-    for shape, dtype in [((5000, 384), "int16"), ((3000, 16), "int16"), ((100_000,), "int16"), ((200, 32), "int32")]:
+    splits = set()
+    first_tile_splits = set()
+    for shape, dtype in [((5000, 384), "int16"), ((3000, 16), "int16"), ((100_000,), "int16"), ((200, 32), "int32"), ((300, 16), "uint64")]:
         array = generate_conformance.recording(rng, shape, dtype)
         noise = rng.integers(-(2**15), 2**15, size=shape).astype(dtype)
-        for data in (array, noise):
-            c_chunk = c_encode(context, data)
-            r_chunk = ref.encode(data)
+        wideband = generate_conformance.recording(rng, shape, dtype, step=400)
+        for data in (array, noise, wideband, grid(rng, shape, dtype)):
+            c_chunk = c_encode(context, data, mode=c_mode, split=c_split)
+            r_chunk = ref.encode(data, mode=r_mode, split=r_split)
             c_header = ref.parse_header(c_chunk)
             r_header = ref.parse_header(r_chunk)
             assert c_chunk[: c_header.size] == r_chunk[: r_header.size]
             c_entries = ref.parse_directory(c_chunk, c_header)
             r_entries = ref.parse_directory(r_chunk, r_header)
             assert [e.mode for e in c_entries] == [e.mode for e in r_entries]
+            assert [e.split for e in c_entries] == [e.split for e in r_entries]
             assert [e.codings for e in c_entries] == [e.codings for e in r_entries]
+            splits |= {e.split for e in c_entries}
+            first_tile_splits.add(c_entries[0].split)
+    # The data give several splits, and a split of the first tile, which the trials code apart from the other tiles.
+    assert len(splits) > 3, splits
+    assert max(first_tile_splits) > 0, first_tile_splits
+
+
+def test_split_trial_refuses_a_split_that_lengthens_the_first_tile(context):
+    """
+    On values on a grid, in mode 0, the rule splits the first tile, and the split makes it longer,
+    so the trial of section 8 (DZ_SPLIT_TRIAL) encodes the chunk as DZ_SPLIT_NONE does, and
+    DZ_SPLIT_RULE, which uses the rule without the trial, gives a longer chunk.
+    """
+    data = grid(np.random.default_rng(12), (6000, 64), "int16")
+    trial = c_encode(context, data, mode=0, split=-1)
+    rule = c_encode(context, data, mode=0, split=1)
+    assert {e.split for e in ref.parse_directory(trial, ref.parse_header(trial))} == {0}
+    assert ref.parse_directory(rule, ref.parse_header(rule))[0].split > 0
+    assert len(rule) > len(trial)
+    assert trial == c_encode(context, data, mode=0, split=0)
 
 
 def test_encoder_uses_the_zstd_level(context):
@@ -293,10 +328,11 @@ def test_encode_rejects_a_decoded_size_above_2_64(context):
     assert LIBRARY.dz_encode(context, values, 0x12, 1, shape, None, out, len(out), ctypes.byref(size)) == -102
 
 
-def grid_recording(rng, rows=6000, columns=24, off_grid_columns=2, corrections=0.001):
+def grid_recording(rng, rows=6000, columns=24, off_grid_columns=2, corrections=0.001, code_spread=8):
     """int16 values that Open Ephys would write: round(code x s - o) with a step s and an offset o for each column, a
-    fraction of the values moved off the grid by 1, and some columns whose values are on no grid."""
-    codes = np.rint(rng.normal(0, 8, size=(rows, columns))).astype(np.int64)
+    fraction of the values moved off the grid by 1, and some columns whose values are on no grid. The codes are drawn
+    from a normal distribution with standard deviation code_spread."""
+    codes = np.rint(rng.normal(0, code_spread, size=(rows, columns))).astype(np.int64)
     steps = 625 / 52 * (1 + rng.uniform(-0.002, 0.002, size=columns))
     offsets = rng.uniform(0, 12, size=columns)
     x = np.rint(codes * steps - offsets).astype(np.int64)
@@ -322,6 +358,26 @@ def test_grid_round_trip(context):
         assert LIBRARY.dz_decode_rows(context, chunk, len(chunk), first, count, out.ctypes.data, out.nbytes, None) == 0
         assert np.array_equal(out, x[first : first + count]), (first, count)
     assert len(chunk) < 0.8 * len(c_encode(context, x))
+
+
+def test_grid_with_the_split_round_trip(context):
+    """
+    Sections 5.2 and 6.3: in a chunk on a grid whose codes have large differences, the rule splits the codes of every
+    tile. The low bits of each tile come before the planes of its codes and of its corrections, and only the planes of
+    the codes are merged with them.
+    """
+    x = grid_recording(np.random.default_rng(9), code_spread=500, corrections=0.01)
+    chunk = c_encode(context, x, mode=0, split=1, grid=2)
+    info = Info()
+    assert LIBRARY.dz_inspect(chunk, len(chunk), ctypes.byref(info)) == 0
+    assert info.flags == 1
+    header_size = 24 + 8 * x.ndim + 8 * x.shape[1]
+    entry_size = 1 + 10 * 2
+    splits = [(chunk[header_size + t * entry_size] >> 2) & 7 for t in range(info.tiles)]
+    assert info.tiles > 1 and min(splits) > 0, splits
+    status, decoded = c_decode(context, chunk)
+    assert status == 0
+    assert np.array_equal(decoded, x)
 
 
 def test_grid_corrections_cover_values_off_the_grid(context):
@@ -468,7 +524,7 @@ def zstd_frames(chunk):
     header = ref.parse_header(chunk)
     frames = []
     for entry in ref.parse_directory(chunk, header):
-        offset = entry.offset
+        offset = entry.offset + entry.low_length
         for coding, length in zip(entry.codings, entry.lengths):
             if coding == ref.CODING_ZSTD:
                 frames.append(chunk[offset : offset + length])

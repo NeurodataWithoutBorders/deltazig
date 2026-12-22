@@ -1,7 +1,10 @@
 /*
- * A driver for decode_fuzzer.c without libFuzzer: it reads the chunks named on
+ * A driver for a fuzz target without libFuzzer: it reads the inputs named on
  * the command line and passes each to the fuzz target, then passes random
- * mutations of them (bit flips, random bytes, cuts and insertions).
+ * mutations of them (bit flips, random bytes, cuts and insertions). It is
+ * linked with decode_fuzzer.c as mutate, whose inputs are encoded chunks, and
+ * with encode_fuzzer.c as mutate_encode, whose inputs are laid out as
+ * encode_fuzzer.c describes.
  *
  *     mutate ITERATIONS SEED FILE...
  */

@@ -4,8 +4,10 @@
 #   make size-limit build/size_limit, which checks the size limit of a 32-bit build, such as CC="gcc -m32"
 #   make conformance build/run_conformance, which runs the test files with no Python, in any build such as CC="gcc -m32"
 #   make asan       the libraries built with AddressSanitizer and UndefinedBehaviorSanitizer, in build-asan/
-#   make fuzz       build-asan/mutate, which passes mutated test files to the fuzz target under the sanitizers
-#   make libfuzzer  build-fuzz/decode_fuzzer, the fuzz target with libFuzzer, built with FUZZ_CC (a clang that ships libFuzzer)
+#   make fuzz       build-asan/mutate and build-asan/mutate_encode, which pass mutated files to the decoder's and the
+#                   encoder's fuzz targets under the sanitizers
+#   make libfuzzer  build-fuzz/decode_fuzzer and build-fuzz/encode_fuzzer, the fuzz targets with libFuzzer, built with
+#                   FUZZ_CC (a clang that ships libFuzzer)
 
 CC ?= cc
 FUZZ_CC ?= clang
@@ -56,11 +58,15 @@ asan:
 fuzz: asan
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all $(WARNINGS) -Iinclude \
 		fuzz/decode_fuzzer.c fuzz/mutate.c build-asan/libdeltazig.a $(LIBS) -o build-asan/mutate
+	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all $(WARNINGS) -Iinclude \
+		fuzz/encode_fuzzer.c fuzz/mutate.c build-asan/libdeltazig.a $(LIBS) -o build-asan/mutate_encode
 
 libfuzzer:
 	mkdir -p build-fuzz
 	$(FUZZ_CC) -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $(WARNINGS) -Iinclude $(ZSTD_CFLAGS) \
 		src/deltazig.c fuzz/decode_fuzzer.c $(LIBS) -o build-fuzz/decode_fuzzer
+	$(FUZZ_CC) -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $(WARNINGS) -Iinclude $(ZSTD_CFLAGS) \
+		src/deltazig.c fuzz/encode_fuzzer.c $(LIBS) -o build-fuzz/encode_fuzzer
 
 clean:
 	rm -rf build build-asan build-fuzz

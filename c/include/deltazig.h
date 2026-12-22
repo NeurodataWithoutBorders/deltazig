@@ -38,11 +38,16 @@ extern "C" {
 #define DZ_MODE_HAAR 1
 #define DZ_MODE_TRIAL (-1)
 
+/* Uses of the split of SPEC.md section 5, step 4: none, the rule of section 8 for every tile, or its trial. */
+#define DZ_SPLIT_NONE 0
+#define DZ_SPLIT_RULE 1
+#define DZ_SPLIT_TRIAL (-1)
+
 /*
  * Choices of the grid of SPEC.md section 5.2 for int16 values. With
  * DZ_GRID_TRIAL, the first tile is encoded with and without the grid, in the
- * mode chosen for the tile with the grid, and the grid is used if it gives the
- * shorter chunk, judged from that tile. With
+ * mode and with the choice of the split made for the tile with the grid, and
+ * the grid is used if it gives the shorter chunk, judged from that tile. With
  * DZ_GRID_ALWAYS, the grid is used if any column is on one.
  */
 #define DZ_GRID_NONE 0
@@ -142,18 +147,19 @@ int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size,
 
 /*
  * The encoder's choices (SPEC.md section 8). Options set to zero give mode
- * DZ_MODE_DIFFERENCE and libzstd's default level, so a caller starts from
- * dz_default_options() for the recommended choices.
+ * DZ_MODE_DIFFERENCE, no split and libzstd's default level, so a caller
+ * starts from dz_default_options() for the recommended choices.
  */
 typedef struct dz_encode_options {
     uint32_t block_rows; /* B, or 0 for the value of SPEC.md section 8 */
     int mode;            /* DZ_MODE_DIFFERENCE, DZ_MODE_HAAR or DZ_MODE_TRIAL */
     int zstd_level;      /* passed to libzstd; 0 is libzstd's default level */
     int zstd_checksum;   /* nonzero to write the content checksum of each frame */
+    int split;           /* DZ_SPLIT_NONE, DZ_SPLIT_RULE or DZ_SPLIT_TRIAL */
     int grid;            /* DZ_GRID_NONE, DZ_GRID_TRIAL or DZ_GRID_ALWAYS (DZ_FLAG_GRID) */
 } dz_encode_options;
 
-/* Options as SPEC.md section 8 recommends: B by its rule, the trial, zstd level 1, no checksum. */
+/* Options as SPEC.md section 8 recommends: B by its rule, the trials of the mode and the split, zstd level 1, no checksum. */
 dz_encode_options dz_default_options(void);
 
 /*
