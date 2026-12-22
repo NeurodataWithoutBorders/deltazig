@@ -40,6 +40,7 @@ jobs:
         run: |
           make -C c fuzz
           c/build-asan/mutate 200000 1 conformance/valid/*.dzig conformance/invalid/*.dzig
+          c/build-asan/mutate_encode 20000 1 c/fuzz/encode_seeds/*.bin
 
   linux-zstd-1-6:
     # libzstd 1.6.0, the version in zstandard 0.26.0, which the reference decoder uses.
@@ -79,3 +80,14 @@ jobs:
         env:
           PKG_CONFIG_PATH: /usr/lib/i386-linux-gnu/pkgconfig
         run: make -C c size-limit conformance CC="gcc -m32"
+      - name: C library and reference tests on a 32-bit system
+        # Docker 29.4.2 of the ubuntu-26.04 runner image blocks socketcall(2), through which 32-bit glibc makes every
+        # network call, so the container runs without seccomp (actions/runner-images#14790).
+        # TODO: remove --security-opt once the runner image has Docker 29.4.3 or later.
+        run: |
+          make -C c clean
+          docker run --rm --platform linux/386 --security-opt seccomp=unconfined -v "$PWD:/src" -w /src debian:bookworm bash -c '
+            apt-get update -qq &&
+            apt-get install -y -qq gcc make pkg-config libzstd-dev python3-numpy python3-zstandard python3-pytest >/dev/null &&
+            make -C c test PYTHON=python3 &&
+            cd reference && python3 -m pytest -q -p no:cacheprovider'

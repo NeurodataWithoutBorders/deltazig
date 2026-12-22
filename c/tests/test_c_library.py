@@ -38,6 +38,7 @@ class EncodeOptions(ctypes.Structure):
         ("mode", ctypes.c_int),
         ("zstd_level", ctypes.c_int),
         ("zstd_checksum", ctypes.c_int),
+        ("split", ctypes.c_int),
         ("group_columns", ctypes.c_uint32),
     ]
 
@@ -88,7 +89,7 @@ def c_decode(context, chunk):
     return status, (out if status == 0 else None)
 
 
-def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, group_columns=0):
+def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, split=-1, group_columns=0):
     array = np.ascontiguousarray(array.astype(array.dtype.newbyteorder("<")))
     shape = (ctypes.c_uint64 * array.ndim)(*array.shape)
     dtype_code = ref.code_from_dtype(array.dtype)
@@ -96,7 +97,7 @@ def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, group_c
     assert bound > 0
     out = ctypes.create_string_buffer(bound)
     size = ctypes.c_size_t()
-    options = EncodeOptions(block_rows, mode, level, checksum, group_columns)
+    options = EncodeOptions(block_rows, mode, level, checksum, split, group_columns)
     status = LIBRARY.dz_encode(context, array.ctypes.data, dtype_code, array.ndim, shape, ctypes.byref(options), out, bound, ctypes.byref(size))
     assert status == 0, status
     return out.raw[: size.value]
@@ -285,48 +286,92 @@ def test_encoder_round_trip(context, dtype):
 
 @pytest.mark.parametrize("dtype", generate_conformance.DTYPES)
 def test_encoder_round_trip_with_column_groups(context, dtype):
-    """Chunks of several column groups written by the C encoder are decoded to their input by the reference decoder."""
+    """
+    Chunks of several column groups written by the C encoder are decoded to their input by the
+    reference decoder, with the trial of the split and with the rule for every tile.
+    """
     rng = np.random.default_rng(sum(map(ord, dtype)) + 1)
     cases = [((300, 16), 128, 8), ((300, 13), 100, 5), ((77, 384), 0, 64), ((40, 3, 7), 9, 4), ((50, 7), 0, 1), ((30, 7), 30, 6)]
     for shape, block_rows, group_columns in cases:
-        for array in (generate_conformance.recording(rng, shape, dtype), generate_conformance.extremes(rng, shape, dtype)):
+        for array in (generate_conformance.recording(rng, shape, dtype), generate_conformance.recording(rng, shape, dtype, step=400), generate_conformance.extremes(rng, shape, dtype)):
             for mode in (-1, 0, 1):
-                chunk = c_encode(context, array, block_rows, mode, group_columns=group_columns)
-                assert ref.parse_header(chunk).group_columns == group_columns
-                assert np.array_equal(ref.decode(chunk), array), (shape, group_columns, mode)
+                for split in (-1, 1):
+                    chunk = c_encode(context, array, block_rows, mode, split=split, group_columns=group_columns)
+                    assert ref.parse_header(chunk).group_columns == group_columns
+                    assert np.array_equal(ref.decode(chunk), array), (shape, group_columns, mode, split)
 
 
 def test_encoder_follows_section_8_with_column_groups(context):
     """With G set and the other options by default, the C encoder writes the directory that the reference encoder writes."""
     rng = np.random.default_rng(9)
+    first_tile_splits = set()
     for shape, group_columns in [((30_000, 384), 64), ((30_000, 384), 16), ((30_000, 384), 1), ((3000, 13), 5)]:
-        array = generate_conformance.recording(rng, shape, "int16")
-        c_chunk = c_encode(context, array, group_columns=group_columns)
-        r_chunk = ref.encode(array, group_columns=group_columns)
-        c_header = ref.parse_header(c_chunk)
-        assert c_chunk[: c_header.size] == r_chunk[: c_header.size]
-        c_entries = ref.parse_directory(c_chunk, c_header)
-        r_entries = ref.parse_directory(r_chunk, ref.parse_header(r_chunk))
-        assert [e.mode for e in c_entries] == [e.mode for e in r_entries]
-        assert [e.codings for e in c_entries] == [e.codings for e in r_entries]
+        for step in (40, 400):
+            array = generate_conformance.recording(rng, shape, "int16", step=step)
+            c_chunk = c_encode(context, array, group_columns=group_columns)
+            r_chunk = ref.encode(array, group_columns=group_columns)
+            c_header = ref.parse_header(c_chunk)
+            assert c_chunk[: c_header.size] == r_chunk[: c_header.size]
+            c_entries = ref.parse_directory(c_chunk, c_header)
+            r_entries = ref.parse_directory(r_chunk, ref.parse_header(r_chunk))
+            assert [e.mode for e in c_entries] == [e.mode for e in r_entries]
+            assert [e.split for e in c_entries] == [e.split for e in r_entries]
+            assert [e.codings for e in c_entries] == [e.codings for e in r_entries]
+            first_tile_splits.add(c_entries[0].split)
+    # The trials code the first tile, of G columns, apart from the other tiles.
+    assert max(first_tile_splits) > 0, first_tile_splits
 
 
-def test_encoder_follows_section_8(context):
-    """With the default options, the C encoder writes the directory that the reference encoder writes."""
+def grid(rng, shape, dtype, step=12.02):
+    """Noise of a few codes, like the Neuropixels AP band, rescaled by a step that is not an integer and rounded."""
+    codes = np.round(rng.normal(0, 3, size=shape))
+    return np.round(codes * step).astype(np.int64).astype(dtype)
+
+
+@pytest.mark.parametrize("c_mode, c_split, r_mode, r_split", [
+    (-1, -1, "trial", "trial"),  # the default options
+    (-1, 1, "trial", "rule"),  # the rule for every tile, after the trial of the mode on the first tile
+])
+def test_encoder_follows_section_8(context, c_mode, c_split, r_mode, r_split):
+    """With the trial of the mode, the C encoder writes the directory that the reference encoder writes."""
     rng = np.random.default_rng(8)
-    for shape, dtype in [((5000, 384), "int16"), ((3000, 16), "int16"), ((100_000,), "int16"), ((200, 32), "int32")]:
+    splits = set()
+    first_tile_splits = set()
+    for shape, dtype in [((5000, 384), "int16"), ((3000, 16), "int16"), ((100_000,), "int16"), ((200, 32), "int32"), ((300, 16), "uint64")]:
         array = generate_conformance.recording(rng, shape, dtype)
         noise = rng.integers(-(2**15), 2**15, size=shape).astype(dtype)
-        for data in (array, noise):
-            c_chunk = c_encode(context, data)
-            r_chunk = ref.encode(data)
+        wideband = generate_conformance.recording(rng, shape, dtype, step=400)
+        for data in (array, noise, wideband, grid(rng, shape, dtype)):
+            c_chunk = c_encode(context, data, mode=c_mode, split=c_split)
+            r_chunk = ref.encode(data, mode=r_mode, split=r_split)
             c_header = ref.parse_header(c_chunk)
             r_header = ref.parse_header(r_chunk)
             assert c_chunk[: c_header.size] == r_chunk[: r_header.size]
             c_entries = ref.parse_directory(c_chunk, c_header)
             r_entries = ref.parse_directory(r_chunk, r_header)
             assert [e.mode for e in c_entries] == [e.mode for e in r_entries]
+            assert [e.split for e in c_entries] == [e.split for e in r_entries]
             assert [e.codings for e in c_entries] == [e.codings for e in r_entries]
+            splits |= {e.split for e in c_entries}
+            first_tile_splits.add(c_entries[0].split)
+    # The data give several splits, and a split of the first tile, which the trials code apart from the other tiles.
+    assert len(splits) > 3, splits
+    assert max(first_tile_splits) > 0, first_tile_splits
+
+
+def test_split_trial_refuses_a_split_that_lengthens_the_first_tile(context):
+    """
+    On values on a grid, in mode 0, the rule splits the first tile, and the split makes it longer,
+    so the trial of section 8 (DZ_SPLIT_TRIAL) encodes the chunk as DZ_SPLIT_NONE does, and
+    DZ_SPLIT_RULE, which uses the rule without the trial, gives a longer chunk.
+    """
+    data = grid(np.random.default_rng(12), (6000, 64), "int16")
+    trial = c_encode(context, data, mode=0, split=-1)
+    rule = c_encode(context, data, mode=0, split=1)
+    assert {e.split for e in ref.parse_directory(trial, ref.parse_header(trial))} == {0}
+    assert ref.parse_directory(rule, ref.parse_header(rule))[0].split > 0
+    assert len(rule) > len(trial)
+    assert trial == c_encode(context, data, mode=0, split=0)
 
 
 def test_encoder_uses_the_zstd_level(context):
@@ -417,7 +462,7 @@ def zstd_frames(chunk):
     header = ref.parse_header(chunk)
     frames = []
     for entry in ref.parse_directory(chunk, header):
-        offset = entry.offset
+        offset = entry.offset + entry.low_length
         for coding, length in zip(entry.codings, entry.lengths):
             if coding == ref.CODING_ZSTD:
                 frames.append(chunk[offset : offset + length])
