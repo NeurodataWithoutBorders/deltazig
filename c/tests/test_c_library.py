@@ -268,7 +268,7 @@ def test_encoder_follows_section_8(context, c_mode, c_split, r_mode, r_split):
             splits |= {e.split for e in c_entries}
             first_tile_splits.add(c_entries[0].split)
     # The data give several splits, and a split of the first tile, which the trials code apart from the other tiles.
-    assert len(splits) >= 3, splits
+    assert len(splits) > 3, splits
     assert max(first_tile_splits) > 0, first_tile_splits
 
 

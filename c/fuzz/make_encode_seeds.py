@@ -2,7 +2,7 @@
 
 For each of the eight element types, three inputs are written: raw values, and running sums of steps shifted left by
 0 and by 5 bits. The options byte, the number of columns and B differ between the inputs, so that together they cover
-the trials and fixed choices of the mode and the split, one and several columns, and tiles of B = 7 rows. The input
+the trials and fixed choices of the mode and the split, with and without the checksum, one and several columns, and tiles of B = 7 rows. The input
 layout is described in encode_fuzzer.c.
 
 Usage: python fuzz/make_encode_seeds.py
@@ -22,7 +22,7 @@ def main():
     n = 0
     for dtype in range(8):
         for v, (running_sum, shift) in enumerate(VARIANTS):
-            head = bytes([dtype | running_sum << 3 | shift << 4, n % 9, COLUMNS[v] - 1, BLOCK_ROWS[v]])
+            head = bytes([dtype | running_sum << 3 | shift << 4, n % 18, COLUMNS[v] - 1, BLOCK_ROWS[v]])
             body = bytes(rng.randrange(256) for _ in range(2048))
             (OUT / f"seed_{n:02d}.bin").write_bytes(head + body)
             n += 1
