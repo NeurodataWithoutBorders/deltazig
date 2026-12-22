@@ -362,12 +362,14 @@ def test_grid_round_trip(context):
 
 def test_grid_with_the_split_round_trip(context):
     """
-    Sections 5.2 and 6.3: in a chunk on a grid whose codes have large differences, the rule splits the codes of every
-    tile. The low bits of each tile come before the planes of its codes and of its corrections, and only the planes of
-    the codes are merged with them.
+    Sections 5.2, 6.3 and 8: in a chunk on a grid whose codes have large differences, with the trial of the mode and
+    the rule for the split, the first tile of codes is coded in both modes and then with the rule's split, and the
+    trial of the grid keeps the grid. The tile without the grid is coded into the arena that the kept tile does not
+    use. The rule splits the codes of every tile, the low bits of each tile come before the planes of its codes and of
+    its corrections, and only the planes of the codes are merged with them.
     """
     x = grid_recording(np.random.default_rng(9), code_spread=500, corrections=0.01)
-    chunk = c_encode(context, x, mode=0, split=1, grid=2)
+    chunk = c_encode(context, x, split=1, grid=1)
     info = Info()
     assert LIBRARY.dz_inspect(chunk, len(chunk), ctypes.byref(info)) == 0
     assert info.flags == 1
