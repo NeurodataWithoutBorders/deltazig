@@ -514,7 +514,7 @@ def split_rule(z):
     while s < 7 and 100 * int(np.count_nonzero((z >> z.dtype.type(s)) >= 256)) > n:
         s += 1
     while s > 0:
-        low = (z & z.dtype.type((1 << s) - 1)).reshape(-1).astype(np.int64)
+        low = (z & z.dtype.type((1 << s) - 1)).reshape(-1).astype(np.intp)
         squares = sum(int(c) * int(c) for c in np.bincount(low, minlength=1 << s))
         if (1 << s) * squares <= n * n + n * n // 8:
             break
