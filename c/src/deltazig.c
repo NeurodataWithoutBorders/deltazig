@@ -38,12 +38,6 @@ static size_t active_length(const haar_plan *plan, int level, unsigned axis) {
     return plan->haar[axis] ? ((n - 1) >> level) + 1 : n;
 }
 
-static void active_region(const haar_plan *plan, int level, size_t *active) {
-    for (unsigned d = 0; d < plan->ndim; d++) {
-        active[d] = active_length(plan, level, d);
-    }
-}
-
 static size_t region_offset(const haar_plan *plan, const size_t *index) {
     size_t offset = 0;
     for (unsigned d = 0; d < plan->ndim; d++) {
@@ -53,15 +47,15 @@ static size_t region_offset(const haar_plan *plan, const size_t *index) {
 }
 
 /*
- * Moves index to the next position of the active region along the axes other
- * than axis and the last one, or returns 0 after the last position.
+ * Moves index to the next position of the active region of a level along the
+ * axes other than axis and the last one, or returns 0 after the last position.
  */
-static int next_line(const haar_plan *plan, const size_t *active, unsigned axis, size_t *index) {
+static int next_line(const haar_plan *plan, int level, unsigned axis, size_t *index) {
     for (unsigned d = plan->ndim - 1; d-- > 0;) {
         if (d == axis) {
             continue;
         }
-        if (++index[d] < active[d]) {
+        if (++index[d] < active_length(plan, level, d)) {
             return 1;
         }
         index[d] = 0;

@@ -84,22 +84,20 @@ static void DZ_FN(haar_forward)(const DZ_UT *restrict d, size_t n, DZ_UT *restri
  */
 static void DZ_FN(haar_forward_axis)(DZ_UT *a, const haar_plan *plan, int level, unsigned axis,
                                      DZ_UT *restrict work) {
-    size_t active[DZ_MAX_NDIM];
     size_t index[DZ_MAX_NDIM] = {0};
-    active_region(plan, level, active);
     const unsigned last = plan->ndim - 1;
-    const size_t n = active[axis];
+    const size_t n = active_length(plan, level, axis);
     const size_t m = n / 2;
     if (axis == last) {
         do {
             DZ_UT *line = a + region_offset(plan, index);
             DZ_FN(haar_forward_level)(line, work, work + (n - m), n);
             memcpy(line, work, n * sizeof(DZ_UT));
-        } while (next_line(plan, active, axis, index));
+        } while (next_line(plan, level, axis, index));
         return;
     }
     /* Runs of the active elements along the last axis are transformed together. */
-    const size_t run = active[last];
+    const size_t run = active_length(plan, level, last);
     const size_t stride = plan->stride[axis];
     do {
         DZ_UT *base = a + region_offset(plan, index);
@@ -121,7 +119,7 @@ static void DZ_FN(haar_forward_axis)(DZ_UT *a, const haar_plan *plan, int level,
         for (size_t j = 0; j < m; j++) {
             memcpy(base + (n - m + j) * stride, work + j * run, run * sizeof(DZ_UT));
         }
-    } while (next_line(plan, active, axis, index));
+    } while (next_line(plan, level, axis, index));
 }
 
 /* Section 5.1 on one row a, in place: at each level, every Haar axis in turn. work holds as many values as the row. */
@@ -252,21 +250,19 @@ static void DZ_FN(haar_inverse_add)(const DZ_UT *restrict y, const size_t *sizes
 /* The inverse of haar_forward_axis. */
 static void DZ_FN(haar_inverse_axis)(DZ_UT *a, const haar_plan *plan, int level, unsigned axis,
                                      DZ_UT *restrict work) {
-    size_t active[DZ_MAX_NDIM];
     size_t index[DZ_MAX_NDIM] = {0};
-    active_region(plan, level, active);
     const unsigned last = plan->ndim - 1;
-    const size_t n = active[axis];
+    const size_t n = active_length(plan, level, axis);
     const size_t m = n / 2;
     if (axis == last) {
         do {
             DZ_UT *line = a + region_offset(plan, index);
             memcpy(work, line, n * sizeof(DZ_UT));
             DZ_FN(haar_inverse_level)(work, work + (n - m), line, n);
-        } while (next_line(plan, active, axis, index));
+        } while (next_line(plan, level, axis, index));
         return;
     }
-    const size_t run = active[last];
+    const size_t run = active_length(plan, level, last);
     const size_t stride = plan->stride[axis];
     do {
         DZ_UT *base = a + region_offset(plan, index);
@@ -289,7 +285,7 @@ static void DZ_FN(haar_inverse_axis)(DZ_UT *a, const haar_plan *plan, int level,
                 odd[i] = (DZ_UT)(h + e);
             }
         }
-    } while (next_line(plan, active, axis, index));
+    } while (next_line(plan, level, axis, index));
 }
 
 /* The inverse of haar_forward_axes: the levels and the axes in reverse order. */
