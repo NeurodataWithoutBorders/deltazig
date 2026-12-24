@@ -433,7 +433,7 @@
   },
   {
    "name": "int16_3d_mode1",
-   "description": "a 3-dimensional chunk of shape (120, 4, 6), mode 1, so a row has 24 columns",
+   "description": "a 3-dimensional chunk of shape (120, 4, 6), mode 1, so a row has 24 columns and two Haar axes",
    "chunk": "valid/int16_3d_mode1.dzig",
    "array": "valid/int16_3d_mode1.npy"
   },
@@ -935,6 +935,186 @@
    "description": "int16, split 3, 185 values, with the 5 unused bits of the last byte of the low bits set",
    "chunk": "valid/split_unused_bits_set.dzig",
    "array": "valid/split_unused_bits_set.npy"
+  },
+  {
+   "name": "axes_channels_time_mode0",
+   "description": "shape (13, 300), (channels, time), delta_axis 1, haar_axes [0], mode 0",
+   "chunk": "valid/axes_channels_time_mode0.dzig",
+   "array": "valid/axes_channels_time_mode0.npy"
+  },
+  {
+   "name": "axes_channels_time_mode1",
+   "description": "shape (13, 300), (channels, time), delta_axis 1, haar_axes [0], mode 1",
+   "chunk": "valid/axes_channels_time_mode1.dzig",
+   "array": "valid/axes_channels_time_mode1.npy"
+  },
+  {
+   "name": "axes_latitude_longitude_time_mode0",
+   "description": "shape (7, 10, 90), delta_axis 2, haar_axes [0, 1], mode 0",
+   "chunk": "valid/axes_latitude_longitude_time_mode0.dzig",
+   "array": "valid/axes_latitude_longitude_time_mode0.npy"
+  },
+  {
+   "name": "axes_latitude_longitude_time_mode1",
+   "description": "shape (7, 10, 90), delta_axis 2, haar_axes [0, 1], mode 1",
+   "chunk": "valid/axes_latitude_longitude_time_mode1.dzig",
+   "array": "valid/axes_latitude_longitude_time_mode1.npy"
+  },
+  {
+   "name": "axes_time_y_x",
+   "description": "shape (60, 5, 9), delta_axis 0, haar_axes [1, 2], whose lengths take 3 and 4 levels",
+   "chunk": "valid/axes_time_y_x.dzig",
+   "array": "valid/axes_time_y_x.npy"
+  },
+  {
+   "name": "axes_haar_y",
+   "description": "shape (60, 5, 9), delta_axis 0, haar_axes [1] only",
+   "chunk": "valid/axes_haar_y.dzig",
+   "array": "valid/axes_haar_y.npy"
+  },
+  {
+   "name": "axes_haar_x",
+   "description": "shape (60, 5, 9), delta_axis 0, haar_axes [2] only",
+   "chunk": "valid/axes_haar_x.dzig",
+   "array": "valid/axes_haar_x.npy"
+  },
+  {
+   "name": "axes_haar_none",
+   "description": "shape (60, 5, 9), delta_axis 0 and no Haar axis, so mode 1 changes no value",
+   "chunk": "valid/axes_haar_none.dzig",
+   "array": "valid/axes_haar_none.npy"
+  },
+  {
+   "name": "axes_delta_middle",
+   "description": "shape (6, 40, 11), delta_axis 1, haar_axes [0, 2], tiles in modes 1 and 0",
+   "chunk": "valid/axes_delta_middle.dzig",
+   "array": "valid/axes_delta_middle.npy"
+  },
+  {
+   "name": "axes_time_z_y_x",
+   "description": "shape (30, 3, 6, 5), delta_axis 0, haar_axes [1, 2, 3]",
+   "chunk": "valid/axes_time_z_y_x.dzig",
+   "array": "valid/axes_time_z_y_x.npy"
+  },
+  {
+   "name": "axes_haar_z_x",
+   "description": "shape (30, 3, 6, 5), delta_axis 0, haar_axes [1, 3], so axis 2 lies between two Haar axes",
+   "chunk": "valid/axes_haar_z_x.dzig",
+   "array": "valid/axes_haar_z_x.npy"
+  },
+  {
+   "name": "axes_haar_middle_pair",
+   "description": "shape (20, 2, 3, 2, 3), delta_axis 0, haar_axes [2, 3], with an axis before and after them",
+   "chunk": "valid/axes_haar_middle_pair.dzig",
+   "array": "valid/axes_haar_middle_pair.npy"
+  },
+  {
+   "name": "axes_one_row",
+   "description": "shape (5, 1, 8), delta_axis 1, so the chunk has one row",
+   "chunk": "valid/axes_one_row.dzig",
+   "array": "valid/axes_one_row.npy"
+  },
+  {
+   "name": "axes_one_column",
+   "description": "shape (9, 1, 1), whose Haar axes have one element each",
+   "chunk": "valid/axes_one_column.dzig",
+   "array": "valid/axes_one_column.npy"
+  },
+  {
+   "name": "axes_no_delta_image_mode0",
+   "description": "an image of shape (21, 34) with no difference axis, haar_axes [0, 1], mode 0",
+   "chunk": "valid/axes_no_delta_image_mode0.dzig",
+   "array": "valid/axes_no_delta_image_mode0.npy"
+  },
+  {
+   "name": "axes_no_delta_image_mode1",
+   "description": "an image of shape (21, 34) with no difference axis, haar_axes [0, 1], mode 1",
+   "chunk": "valid/axes_no_delta_image_mode1.dzig",
+   "array": "valid/axes_no_delta_image_mode1.npy"
+  },
+  {
+   "name": "axes_no_delta_block_rows_5",
+   "description": "an image of shape (21, 34) with no difference axis and B = 5, so its one tile holds its one row",
+   "chunk": "valid/axes_no_delta_block_rows_5.dzig",
+   "array": "valid/axes_no_delta_block_rows_5.npy"
+  },
+  {
+   "name": "axes_no_delta_1d",
+   "description": "a 1-dimensional chunk of 77 values with no difference axis, haar_axes [0]",
+   "chunk": "valid/axes_no_delta_1d.dzig",
+   "array": "valid/axes_no_delta_1d.npy"
+  },
+  {
+   "name": "axes_no_delta_movie",
+   "description": "shape (6, 12, 7) with no difference axis, haar_axes [1, 2]",
+   "chunk": "valid/axes_no_delta_movie.dzig",
+   "array": "valid/axes_no_delta_movie.npy"
+  },
+  {
+   "name": "axes_uint8_extremes",
+   "description": "uint8, shape (6, 7, 25), delta_axis 2, haar_axes [0, 1], mostly the extreme values of the type",
+   "chunk": "valid/axes_uint8_extremes.dzig",
+   "array": "valid/axes_uint8_extremes.npy"
+  },
+  {
+   "name": "axes_int8_extremes",
+   "description": "int8, shape (6, 7, 25), delta_axis 2, haar_axes [0, 1], mostly the extreme values of the type",
+   "chunk": "valid/axes_int8_extremes.dzig",
+   "array": "valid/axes_int8_extremes.npy"
+  },
+  {
+   "name": "axes_uint16_extremes",
+   "description": "uint16, shape (6, 7, 25), delta_axis 2, haar_axes [0, 1], mostly the extreme values of the type",
+   "chunk": "valid/axes_uint16_extremes.dzig",
+   "array": "valid/axes_uint16_extremes.npy"
+  },
+  {
+   "name": "axes_int16_extremes",
+   "description": "int16, shape (6, 7, 25), delta_axis 2, haar_axes [0, 1], mostly the extreme values of the type",
+   "chunk": "valid/axes_int16_extremes.dzig",
+   "array": "valid/axes_int16_extremes.npy"
+  },
+  {
+   "name": "axes_uint32_extremes",
+   "description": "uint32, shape (6, 7, 25), delta_axis 2, haar_axes [0, 1], mostly the extreme values of the type",
+   "chunk": "valid/axes_uint32_extremes.dzig",
+   "array": "valid/axes_uint32_extremes.npy"
+  },
+  {
+   "name": "axes_int32_extremes",
+   "description": "int32, shape (6, 7, 25), delta_axis 2, haar_axes [0, 1], mostly the extreme values of the type",
+   "chunk": "valid/axes_int32_extremes.dzig",
+   "array": "valid/axes_int32_extremes.npy"
+  },
+  {
+   "name": "axes_uint64_extremes",
+   "description": "uint64, shape (6, 7, 25), delta_axis 2, haar_axes [0, 1], mostly the extreme values of the type",
+   "chunk": "valid/axes_uint64_extremes.dzig",
+   "array": "valid/axes_uint64_extremes.npy"
+  },
+  {
+   "name": "axes_int64_extremes",
+   "description": "int64, shape (6, 7, 25), delta_axis 2, haar_axes [0, 1], mostly the extreme values of the type",
+   "chunk": "valid/axes_int64_extremes.dzig",
+   "array": "valid/axes_int64_extremes.npy"
+  },
+  {
+   "name": "axes_ndim_32_delta_31",
+   "description": "a chunk of 32 dimensions, of shape (3, 1, ..., 1, 2, 8), delta_axis 31",
+   "chunk": "valid/axes_ndim_32_delta_31.dzig",
+   "array": "valid/axes_ndim_32_delta_31.npy"
+  },
+  {
+   "name": "axes_ndim_32_haar_31",
+   "description": "a chunk of 32 dimensions, of shape (8, 3, 1, ..., 1, 4), delta_axis 0 and haar_axes [31]",
+   "chunk": "valid/axes_ndim_32_haar_31.dzig",
+   "array": "valid/axes_ndim_32_haar_31.npy"
+  },
+  {
+   "name": "axes_recommended_settings",
+   "description": "shape (12, 16, 200), delta_axis 2, B, the mode and the split chosen as section 8 recommends",
+   "chunk": "valid/axes_recommended_settings.dzig",
+   "array": "valid/axes_recommended_settings.npy"
   }
  ],
  "invalid": [
@@ -1023,22 +1203,58 @@
    "chunk": "invalid/dtype_0x14.dzig"
   },
   {
-   "name": "flags_set",
-   "condition": 3,
-   "description": "bit 0 of flags is set",
-   "chunk": "invalid/flags_set.dzig"
-  },
-  {
-   "name": "flags_high_bit",
-   "condition": 3,
-   "description": "bit 31 of flags is set",
-   "chunk": "invalid/flags_high_bit.dzig"
-  },
-  {
    "name": "reserved_set",
    "condition": 3,
-   "description": "the reserved field is 1",
+   "description": "byte 9, the first of the reserved field, is 1",
    "chunk": "invalid/reserved_set.dzig"
+  },
+  {
+   "name": "reserved_high_bit",
+   "condition": 3,
+   "description": "bit 7 of byte 11, the last of the reserved field, is set",
+   "chunk": "invalid/reserved_high_bit.dzig"
+  },
+  {
+   "name": "delta_axis_ndim",
+   "condition": 3,
+   "description": "delta_axis is 2 with ndim 2, and haar_axes is [1]",
+   "chunk": "invalid/delta_axis_ndim.dzig"
+  },
+  {
+   "name": "delta_axis_254",
+   "condition": 3,
+   "description": "delta_axis is 254",
+   "chunk": "invalid/delta_axis_254.dzig"
+  },
+  {
+   "name": "haar_axes_ndim",
+   "condition": 3,
+   "description": "haar_axes has bits 1 and 2 with ndim 2",
+   "chunk": "invalid/haar_axes_ndim.dzig"
+  },
+  {
+   "name": "haar_axes_bit_31",
+   "condition": 3,
+   "description": "haar_axes has bits 1 and 31 with ndim 2",
+   "chunk": "invalid/haar_axes_bit_31.dzig"
+  },
+  {
+   "name": "haar_axes_delta_axis",
+   "condition": 3,
+   "description": "haar_axes has bits 0 and 1, and delta_axis is 0",
+   "chunk": "invalid/haar_axes_delta_axis.dzig"
+  },
+  {
+   "name": "haar_axes_delta_axis_1",
+   "condition": 3,
+   "description": "delta_axis is 1, and haar_axes is [1]",
+   "chunk": "invalid/haar_axes_delta_axis_1.dzig"
+  },
+  {
+   "name": "haar_axes_ndim_no_delta",
+   "condition": 3,
+   "description": "delta_axis is 255, and haar_axes has bit 2 with ndim 2",
+   "chunk": "invalid/haar_axes_ndim_no_delta.dzig"
   },
   {
    "name": "ndim_0",
@@ -1135,6 +1351,36 @@
    "condition": 6,
    "description": "a row of 2^27 + 1 elements, with a directory of one tile",
    "chunk": "invalid/row_above_2_27.dzig"
+  },
+  {
+   "name": "group_columns_of_axis_0",
+   "condition": 6,
+   "description": "shape (4, 6, 50), delta_axis 2 and G = 300, the number of columns with delta_axis 0, where C = 24, with a directory of one tile",
+   "chunk": "invalid/group_columns_of_axis_0.dzig"
+  },
+  {
+   "name": "no_delta_group_columns",
+   "condition": 6,
+   "description": "shape (300, 16), delta_axis 255 and G = 16, where C = 4800, with a directory of one tile",
+   "chunk": "invalid/no_delta_group_columns.dzig"
+  },
+  {
+   "name": "no_delta_above_2_27",
+   "condition": 6,
+   "description": "shape (2, 2^26 + 1) and delta_axis 255, a row of 2^27 + 2 elements, with a directory of one tile",
+   "chunk": "invalid/no_delta_above_2_27.dzig"
+  },
+  {
+   "name": "delta_axis_1_tile_above_2_27",
+   "condition": 6,
+   "description": "shape (2^26 + 1, 2), delta_axis 1 and B = 2, a tile of 2^27 + 2 elements, with a directory of one tile",
+   "chunk": "invalid/delta_axis_1_tile_above_2_27.dzig"
+  },
+  {
+   "name": "directory_tiles_of_axis_0",
+   "condition": 7,
+   "description": "shape (2, 6), delta_axis 1 and B = 1, so 6 tiles, with a directory of 2 tiles, the number with delta_axis 0",
+   "chunk": "invalid/directory_tiles_of_axis_0.dzig"
   },
   {
    "name": "directory_truncated",

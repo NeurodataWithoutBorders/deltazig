@@ -1,6 +1,7 @@
 """Tests of the C library, through ctypes, against the test files and the reference decoder."""
 
 import ctypes
+import itertools
 import json
 import math
 import os
@@ -23,9 +24,12 @@ class Info(ctypes.Structure):
     _fields_ = [
         ("dtype", ctypes.c_uint8),
         ("ndim", ctypes.c_uint8),
+        ("delta_axis", ctypes.c_uint8),
+        ("haar_axes", ctypes.c_uint32),
         ("block_rows", ctypes.c_uint32),
         ("group_columns", ctypes.c_uint32),
         ("shape", ctypes.c_uint64 * 32),
+        ("rows", ctypes.c_uint64),
         ("columns", ctypes.c_uint64),
         ("tiles", ctypes.c_uint64),
         ("decoded_size", ctypes.c_uint64),
@@ -39,6 +43,8 @@ class EncodeOptions(ctypes.Structure):
         ("zstd_level", ctypes.c_int),
         ("zstd_checksum", ctypes.c_int),
         ("split", ctypes.c_int),
+        ("delta_axis", ctypes.c_uint8),
+        ("haar_axes", ctypes.c_uint32),
     ]
 
 
@@ -51,9 +57,9 @@ LIBRARY.dz_decode_rows.argtypes = [
     ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(Info),
 ]
 LIBRARY.dz_encoded_size_bound.restype = ctypes.c_size_t
-LIBRARY.dz_encoded_size_bound.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32]
+LIBRARY.dz_encoded_size_bound.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint8, ctypes.c_uint32]
 LIBRARY.dz_recommended_block_rows.restype = ctypes.c_uint32
-LIBRARY.dz_recommended_block_rows.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64)]
+LIBRARY.dz_recommended_block_rows.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint8]
 LIBRARY.dz_encode.argtypes = [
     ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint64),
     ctypes.POINTER(EncodeOptions), ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t),
@@ -82,15 +88,20 @@ def c_decode(context, chunk):
     return status, (out if status == 0 else None)
 
 
-def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, split=-1):
+def axes_options(delta_axis, haar_axes):
+    """The delta_axis and haar_axes of dz_encode_options for those of the reference encoder."""
+    return ref.NO_DELTA_AXIS if delta_axis is None else delta_axis, sum(1 << axis for axis in haar_axes or ())
+
+
+def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, split=-1, delta_axis=0, haar_axes=None):
     array = np.ascontiguousarray(array.astype(array.dtype.newbyteorder("<")))
     shape = (ctypes.c_uint64 * array.ndim)(*array.shape)
     dtype_code = ref.code_from_dtype(array.dtype)
-    bound = LIBRARY.dz_encoded_size_bound(dtype_code, array.ndim, shape, block_rows)
+    bound = LIBRARY.dz_encoded_size_bound(dtype_code, array.ndim, shape, axes_options(delta_axis, None)[0], block_rows)
     assert bound > 0
     out = ctypes.create_string_buffer(bound)
     size = ctypes.c_size_t()
-    options = EncodeOptions(block_rows, mode, level, checksum, split)
+    options = EncodeOptions(block_rows, mode, level, checksum, split, *axes_options(delta_axis, haar_axes))
     status = LIBRARY.dz_encode(context, array.ctypes.data, dtype_code, array.ndim, shape, ctypes.byref(options), out, bound, ctypes.byref(size))
     assert status == 0, status
     return out.raw[: size.value]
@@ -125,17 +136,22 @@ def test_invalid_file(context, entry):
 def test_decode_rows(context, entry):
     chunk = (CONFORMANCE / entry["chunk"]).read_bytes()
     expected = np.load(CONFORMANCE / entry["array"])
-    n0 = expected.shape[0]
+    delta_axis = ref.parse_header(chunk).delta_axis
+    if delta_axis is None:
+        expected = expected[np.newaxis]  # the one row
+        delta_axis = 0
+    n0 = expected.shape[delta_axis]
     rng = np.random.default_rng(len(chunk))
     ranges = {(0, n0), (n0 - 1, 1), (0, 1)}
     for _ in range(10):
         first = int(rng.integers(0, n0))
         ranges.add((first, int(rng.integers(1, n0 - first + 1))))
     for first, count in sorted(ranges):
-        out = np.empty((count,) + expected.shape[1:], dtype=expected.dtype)
+        rows = np.take(expected, np.arange(first, first + count), axis=delta_axis)
+        out = np.empty(rows.shape, dtype=expected.dtype)
         status = LIBRARY.dz_decode_rows(context, chunk, len(chunk), first, count, out.ctypes.data, out.nbytes, None)
         assert status == 0
-        assert np.array_equal(out, expected[first : first + count]), (first, count)
+        assert np.array_equal(out, rows), (first, count)
 
 
 def test_decode_rows_checks_only_the_tiles_it_decodes(context):
@@ -185,11 +201,15 @@ def test_size_bound_is_0_for_tiles_that_dz_encode_rejects():
     """671 rows of 200,000 columns fit in a tile of 2^27 elements, and 672 rows do not."""
     code = ref.code_from_dtype(np.dtype("<i2"))
     dims = (ctypes.c_uint64 * 2)(1000, 200_000)
-    assert LIBRARY.dz_encoded_size_bound(code, 2, dims, 671) > 0
-    assert LIBRARY.dz_encoded_size_bound(code, 2, dims, 672) == 0
+    assert LIBRARY.dz_encoded_size_bound(code, 2, dims, 0, 671) > 0
+    assert LIBRARY.dz_encoded_size_bound(code, 2, dims, 0, 672) == 0
     wide = (ctypes.c_uint64 * 2)(3, 2**27 + 1)
-    assert LIBRARY.dz_recommended_block_rows(code, 2, wide) == 0
-    assert LIBRARY.dz_encoded_size_bound(code, 2, wide, 1) == 0
+    assert LIBRARY.dz_recommended_block_rows(code, 2, wide, 0) == 0
+    assert LIBRARY.dz_encoded_size_bound(code, 2, wide, 0, 1) == 0
+    # With the long axis as the difference axis, or an axis that the chunk does not have.
+    assert LIBRARY.dz_encoded_size_bound(code, 2, wide, 1, 0) > 0
+    assert LIBRARY.dz_encoded_size_bound(code, 2, wide, 2, 0) == 0
+    assert LIBRARY.dz_encoded_size_bound(code, 2, wide, ref.NO_DELTA_AXIS, 0) == 0
 
 
 def test_fixed_mode_1_on_one_column(context):
@@ -233,6 +253,66 @@ def test_encoder_round_trip(context, dtype):
                         assert (frame[4] >> 2) & 1 == checksum
                         frames += 1
     assert frames > 0
+
+
+def axes_choices(ndim):
+    """Every difference axis and none, each with the default, every single axis and every pair of axes as Haar axes."""
+    for delta_axis in list(range(ndim)) + [None]:
+        others = [axis for axis in range(ndim) if axis != delta_axis]
+        yield delta_axis, None
+        for count in (1, 2):
+            for haar_axes in itertools.combinations(others, count):
+                yield delta_axis, haar_axes
+
+
+@pytest.mark.parametrize("dtype", ["int8", "uint16", "int32", "uint64"])
+@pytest.mark.parametrize("shape", [(40, 13), (13, 70), (7, 9, 50), (50, 5, 8), (1, 6, 1, 9), (4, 3, 5, 6), (2, 3, 2, 3, 4)])
+def test_axes_match_reference(context, dtype, shape):
+    """For every choice of the axes, the C encoder writes the transform of the reference encoder, and decodes it."""
+    rng = np.random.default_rng(sum(shape))
+    array = generate_conformance.extremes(rng, shape, dtype)
+    for delta_axis, haar_axes in axes_choices(len(shape)):
+        for mode in ref.MODES:
+            for block_rows in (0, 3):
+                options = dict(delta_axis=delta_axis, haar_axes=haar_axes)
+                chunk = c_encode(context, array, block_rows, mode, split=0, **options)
+                expected = ref.encode(array, block_rows=block_rows or None, mode=mode, split=0, **options)
+                size = ref.parse_header(chunk).size
+                assert chunk[:size] == expected[:size], options
+                assert np.array_equal(ref.decode(chunk), array), options
+                status, decoded = c_decode(context, chunk)
+                assert status == 0 and np.array_equal(decoded, array), options
+
+
+@pytest.mark.parametrize("delta_axis, haar_axes", [(0, None), (1, None), (2, None), (None, None), (0, (2,)), (None, (1, 2))])
+def test_trials_with_axes_follow_section_8(context, delta_axis, haar_axes):
+    """The trials of the mode and the split choose as the reference encoder does, with the given axes."""
+    array = generate_conformance.recording(np.random.default_rng(4), (30, 40, 50), "int16", step=400)
+    options = dict(delta_axis=delta_axis, haar_axes=haar_axes)
+    chunks = c_encode(context, array, **options), ref.encode(array, **options)
+    headers = [ref.parse_header(chunk) for chunk in chunks]
+    assert chunks[0][: headers[0].size] == chunks[1][: headers[1].size]
+    c_entries, r_entries = (ref.parse_directory(chunk, header) for chunk, header in zip(chunks, headers))
+    assert [(e.mode, e.split, e.codings) for e in c_entries] == [(e.mode, e.split, e.codings) for e in r_entries]
+
+
+def test_transposed_chunk_has_the_same_payload(context):
+    """A (channels, time) chunk with delta_axis 1 holds the bytes of the (time, channels) chunk after its header."""
+    array = generate_conformance.recording(np.random.default_rng(9), (5000, 384), "int16")
+    for mode in (-1, 0, 1):
+        assert c_encode(context, array, mode=mode)[40:] == c_encode(context, array.T, mode=mode, delta_axis=1)[40:]
+
+
+@pytest.mark.parametrize("delta_axis, haar_mask", [(2, 0), (254, 0), (0, 0b01), (0, 0b11), (1, 0b10), (0, 0b100), (255, 0b100), (0, 2**31)])
+def test_encode_rejects_axes(context, delta_axis, haar_mask):
+    """Axes that condition 3 rejects are not written."""
+    array = np.zeros((3, 2), dtype="<i2")
+    shape = (ctypes.c_uint64 * 2)(*array.shape)
+    out = ctypes.create_string_buffer(256)
+    size = ctypes.c_size_t()
+    options = EncodeOptions(0, 0, 1, 0, 0, delta_axis, haar_mask)
+    status = LIBRARY.dz_encode(context, array.ctypes.data, 0x11, 2, shape, ctypes.byref(options), out, len(out), ctypes.byref(size))
+    assert status == -102
 
 
 def grid(rng, shape, dtype, step=12.02):
@@ -331,7 +411,11 @@ def test_recommended_block_rows():
     for shape, dtype in shapes:
         dims = (ctypes.c_uint64 * len(shape))(*shape)
         code = int(math.log2(dtype))
-        assert LIBRARY.dz_recommended_block_rows(code, len(shape), dims) == ref.recommended_block_rows(shape, dtype)
+        assert LIBRARY.dz_recommended_block_rows(code, len(shape), dims, 0) == ref.recommended_block_rows(shape, dtype)
+    for shape, delta_axis in [((384, 100_000), 1), ((720, 1440, 365), 2), ((30, 512, 512), None)]:
+        dims = (ctypes.c_uint64 * len(shape))(*shape)
+        expected = ref.recommended_block_rows(shape, 2, delta_axis)
+        assert LIBRARY.dz_recommended_block_rows(1, len(shape), dims, axes_options(delta_axis, None)[0]) == expected
 
 
 def test_reference_chunks_decode(context):

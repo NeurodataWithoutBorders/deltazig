@@ -400,15 +400,25 @@ static void check_valid(dz_context *context, const char *directory, const json *
                 fail(name, "dz_decode gave other values than the array's", 0);
             }
             /* The middle half of the rows, which starts and ends within a tile unless the tiles are short. */
-            uint64_t n0 = info.shape[0];
-            uint64_t first = n0 / 4;
-            uint64_t count = n0 - n0 / 2;
-            size_t row_bytes = decoded_size / (size_t)n0;
+            uint64_t first = info.rows / 4;
+            uint64_t count = info.rows - info.rows / 2;
+            /* Each index along the axes before the difference axis has a run of the rows' values. */
+            size_t runs = 1;
+            for (unsigned d = 0; info.delta_axis != DZ_NO_DELTA_AXIS && d < info.delta_axis; d++) {
+                runs *= (size_t)info.shape[d];
+            }
+            size_t run_row = decoded_size / (size_t)info.rows / runs;
+            size_t run_bytes = (size_t)count * run_row;
+            int differs = 0;
             memset(values, 0xA5, decoded_size);
             status = dz_decode_rows(context, chunk, chunk_size, first, count, values, decoded_size, NULL);
+            for (size_t o = 0; status == DZ_OK && o < runs; o++) {
+                const uint8_t *run = expected.data + (o * (size_t)info.rows + (size_t)first) * run_row;
+                differs |= memcmp(values + o * run_bytes, run, run_bytes) != 0;
+            }
             if (status != DZ_OK) {
                 fail(name, "dz_decode_rows rejected the chunk", status);
-            } else if (memcmp(values, expected.data + (size_t)first * row_bytes, (size_t)count * row_bytes) != 0) {
+            } else if (differs) {
                 fail(name, "dz_decode_rows gave other values than the array's", (long long)first);
             }
             free(values);

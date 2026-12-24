@@ -1,6 +1,6 @@
 /*
  * A fuzz target for the encoder, for libFuzzer and similar tools. Each input
- * describes a chunk of two dimensions and the encoder's options:
+ * describes a chunk of three dimensions and the encoder's options:
  *
  *     byte 0   bits 0 to 2: the element type, one of the eight of SPEC.md
  *              section 3. Bit 3: if set, each column is a running sum of
@@ -10,8 +10,13 @@
  *     byte 1   the mode (byte 1 mod 3, minus 1) and the split (byte 1 / 3
  *              mod 3, minus 1), each a trial, 0 or 1, and the checksum of
  *              each zstd frame (byte 1 / 9 mod 2).
- *     byte 2   the number of columns, minus 1.
+ *     byte 2   the number of columns of the values, minus 1.
  *     byte 3   B, or 0 for the value of section 8.
+ *     byte 4   the axes. The shape is (rows, p, q), where p is bits 5 to 7
+ *              plus 1, and q the number of columns divided by p, rounded up.
+ *              Bits 0 and 1: the difference axis, or none if 3. Bits 2 to 4:
+ *              the Haar axes, without the difference axis, or the default if
+ *              no other bit is set.
  *     the rest the values, row by row, or with bit 3 of byte 0, one step for
  *              each value, read as a signed byte.
  *
@@ -61,7 +66,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             abort();
         }
     }
-    if (size < 5) {
+    if (size < 6) {
         return 0;
     }
     uint8_t dtype = DTYPES[data[0] & 7];
@@ -71,10 +76,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     options.mode = data[1] % 3 - 1;
     options.split = data[1] / 3 % 3 - 1;
     options.zstd_checksum = data[1] / 9 % 2;
-    uint64_t columns = (uint64_t)data[2] + 1;
+    uint64_t p = (uint64_t)(data[4] >> 5) + 1;
+    uint64_t q = ((uint64_t)data[2] + p) / p;
+    uint64_t columns = p * q;
     options.block_rows = data[3];
-    const uint8_t *rest = data + 4;
-    size_t rest_size = size - 4;
+    unsigned delta_axis = data[4] & 3u;
+    options.haar_axes = (data[4] >> 2) & 7u & ~(delta_axis < 3 ? 1u << delta_axis : 0u);
+    options.delta_axis = delta_axis < 3 ? (uint8_t)delta_axis : DZ_NO_DELTA_AXIS;
+    const uint8_t *rest = data + 5;
+    size_t rest_size = size - 5;
 
     size_t width = (size_t)1 << (dtype & 3);
     size_t element_bytes = running_sum ? 1 : width;
@@ -82,7 +92,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (rows == 0) {
         return 0;
     }
-    uint64_t shape[2] = {rows, columns};
+    uint64_t shape[3] = {rows, p, q};
     size_t count = (size_t)(rows * columns);
     uint8_t *values = malloc(count * width);
     if (values == NULL) {
@@ -105,7 +115,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         memcpy(values, rest, count * width);
     }
 
-    size_t bound = dz_encoded_size_bound(dtype, 2, shape, options.block_rows);
+    size_t bound = dz_encoded_size_bound(dtype, 3, shape, options.delta_axis, options.block_rows);
     if (bound == 0) {
         abort();
     }
@@ -118,7 +128,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         return 0;
     }
     size_t chunk_size = 0;
-    if (dz_encode(context, values, dtype, 2, shape, &options, chunk, bound, &chunk_size) != DZ_OK ||
+    if (dz_encode(context, values, dtype, 3, shape, &options, chunk, bound, &chunk_size) != DZ_OK ||
         chunk_size > bound) {
         abort();
     }

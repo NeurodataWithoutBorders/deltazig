@@ -22,6 +22,8 @@ MAX_NDIM = 32
 MAX_TILE_ELEMENTS = 2**27
 MAX_U64 = 2**64 - 1
 
+NO_DELTA_AXIS = 255
+
 MODES = (0, 1)
 SPLITS = tuple(range(8))
 
@@ -38,7 +40,7 @@ ZSTD_LEVEL = 1
 CONDITIONS = {
     1: "the chunk is shorter than 24 bytes",
     2: "the magic does not match, or the version is not supported",
-    3: "dtype, flags, the reserved field, ndim or block_rows is invalid",
+    3: "dtype, ndim, delta_axis, the reserved field, haar_axes or block_rows is invalid",
     4: "the chunk is shorter than the header",
     5: "a dimension is 0, or the number of elements or the decoded size exceeds 2^64 - 1",
     6: "group_columns differs from C, or a tile has more than 2^27 elements",
@@ -91,18 +93,49 @@ def signed_of_width(nbytes):
     return np.dtype(f"<i{nbytes}")
 
 
+# Section 2: the rows of a chunk. delta_axis is the difference axis, or None if the chunk has none.
+
+
+def row_count(shape, delta_axis):
+    """N, the number of rows."""
+    return 1 if delta_axis is None else shape[delta_axis]
+
+
+def row_shape(shape, delta_axis):
+    """The dimensions of a row: those of the chunk without the difference axis."""
+    return tuple(n for axis, n in enumerate(shape) if axis != delta_axis)
+
+
+def rows_of_chunk(array, delta_axis):
+    """The rows of a chunk, as an array of shape (N, C)."""
+    first = array[np.newaxis] if delta_axis is None else np.moveaxis(array, delta_axis, 0)
+    return np.ascontiguousarray(first).reshape(first.shape[0], -1)
+
+
+def chunk_of_rows(rows, shape, delta_axis):
+    """The inverse of rows_of_chunk."""
+    first = rows.reshape((row_count(shape, delta_axis),) + row_shape(shape, delta_axis))
+    return np.ascontiguousarray(first[0] if delta_axis is None else np.moveaxis(first, 0, delta_axis))
+
+
+def row_haar_axes(ndim, delta_axis, haar_axes):
+    """The Haar axes, given as axes of the chunk, as axes of a row, in increasing order."""
+    row_axes = [axis for axis in range(ndim) if axis != delta_axis]
+    return tuple(i for i, axis in enumerate(row_axes) if axis in haar_axes)
+
+
 # Section 4: tiles.
 
 
-def row_block_rows(n0, block_rows, row_block):
+def row_block_rows(n, block_rows, row_block):
     """R, the number of rows of a row block. The last row block may be shorter than B."""
-    return min(block_rows, n0 - row_block * block_rows)
+    return min(block_rows, n - row_block * block_rows)
 
 
-def tile_shapes(n0, columns, block_rows):
-    """The shape (R, Ct) of every tile, in the order of section 4, with G = C."""
-    row_blocks = ceil_div(n0, block_rows)
-    return [(row_block_rows(n0, block_rows, b), columns) for b in range(row_blocks)]
+def tile_shapes(n, columns, block_rows):
+    """The shape (R, Ct) of every tile of a chunk of n rows, in the order of section 4, with G = C."""
+    row_blocks = ceil_div(n, block_rows)
+    return [(row_block_rows(n, block_rows, b), columns) for b in range(row_blocks)]
 
 
 # Section 5: transform of one tile. The arrays hold w-bit unsigned values, and
@@ -115,43 +148,54 @@ def shift_right_signed(a, s):
     return (a.view(signed) >> s).view(a.dtype)
 
 
-def haar_level_sizes(n):
-    """The number of positions that each level of section 5.1 acts on."""
-    sizes = []
-    while n >= 2:
-        sizes.append(n)
-        n = n // 2 + n % 2
-    return sizes
+def haar_steps(shape, axes):
+    """The steps of section 5.1 on a row of the given shape, in order: each is an axis and the active region's shape."""
+    region = list(shape)
+    steps = []
+    while any(region[axis] >= 2 for axis in axes):
+        steps += [(axis, tuple(region)) for axis in axes if region[axis] >= 2]
+        for axis in axes:
+            region[axis] = ceil_div(region[axis], 2)
+    return steps
 
 
-def haar_forward(a):
-    """Section 5.1, on every row of the 2-D array a, in place."""
-    for n in haar_level_sizes(a.shape[1]):
+def lines_of_region(a, axis, region):
+    """A view of the active region of every row of a, whose first axis is the row number, with `axis` of the row last."""
+    return np.moveaxis(a[(slice(None),) + tuple(slice(n) for n in region)], axis + 1, -1)
+
+
+def haar_forward(a, axes):
+    """Section 5.1, on every row a[r] of a, along the given axes of the row, in place."""
+    for axis, region in haar_steps(a.shape[1:], axes):
+        lines = lines_of_region(a, axis, region)
+        n = region[axis]
         m = n // 2
-        even = a[:, 0 : 2 * m : 2].copy()
-        odd = a[:, 1 : 2 * m : 2].copy()
-        unpaired = a[:, n - 1].copy()
+        even = lines[..., 0 : 2 * m : 2].copy()
+        odd = lines[..., 1 : 2 * m : 2].copy()
+        unpaired = lines[..., n - 1].copy()
         h = odd - even
         l = even + shift_right_signed(h, 1)
-        a[:, 0:m] = l
+        lines[..., 0:m] = l
         if n % 2:
-            a[:, m] = unpaired
-        a[:, n - m : n] = h
+            lines[..., m] = unpaired
+        lines[..., n - m : n] = h
 
 
-def haar_inverse(a):
-    """The inverse of section 5.1, on every row of the 2-D array a, in place."""
-    for n in reversed(haar_level_sizes(a.shape[1])):
+def haar_inverse(a, axes):
+    """The inverse of section 5.1, on every row a[r] of a, in place."""
+    for axis, region in reversed(haar_steps(a.shape[1:], axes)):
+        lines = lines_of_region(a, axis, region)
+        n = region[axis]
         m = n // 2
-        l = a[:, 0:m].copy()
-        h = a[:, n - m : n].copy()
-        unpaired = a[:, m].copy()
+        l = lines[..., 0:m].copy()
+        h = lines[..., n - m : n].copy()
+        unpaired = lines[..., m].copy()
         even = l - shift_right_signed(h, 1)
         odd = h + even
-        a[:, 0 : 2 * m : 2] = even
-        a[:, 1 : 2 * m : 2] = odd
+        lines[..., 0 : 2 * m : 2] = even
+        lines[..., 1 : 2 * m : 2] = odd
         if n % 2:
-            a[:, n - 1] = unpaired
+            lines[..., n - 1] = unpaired
 
 
 def zigzag(y):
@@ -164,20 +208,23 @@ def unzigzag(z):
     return (z >> 1) ^ (-(z & one))
 
 
-def transform_tile(x, mode):
-    """Section 5, steps 1 to 3, on a tile x of w-bit unsigned values of shape (R, Ct)."""
+def transform_tile(x, mode, shape=None, axes=(0,)):
+    """Section 5, steps 1 to 3, on a tile x of w-bit unsigned values of shape (R, Ct).
+
+    shape is the shape of a row, by default (Ct,), and axes are its Haar axes, as axes of the row.
+    """
     d = x.copy()
     d[1:] = x[1:] - x[:-1]
     if mode == 1:
-        haar_forward(d)
+        haar_forward(d.reshape(x.shape[:1] + (shape or x.shape[1:])), axes)  # a view of d
     return zigzag(d)
 
 
-def inverse_transform_tile(z, mode):
+def inverse_transform_tile(z, mode, shape=None, axes=(0,)):
     """The inverse of section 5, steps 1 to 3, which returns the tile x."""
     y = unzigzag(z)
     if mode == 1:
-        haar_inverse(y)
+        haar_inverse(y.reshape(z.shape[:1] + (shape or z.shape[1:])), axes)  # a view of y
     return np.cumsum(y, axis=0, dtype=y.dtype)
 
 
@@ -323,14 +370,19 @@ def check_zstd_frame(data, plane_size):
 
 
 class Header:
-    def __init__(self, dtype, shape, block_rows, group_columns):
+    def __init__(self, dtype, shape, block_rows, group_columns, delta_axis=0, haar_axes=()):
         self.dtype = dtype
         self.shape = shape
+        self.delta_axis = delta_axis  # None if the chunk has no difference axis
+        self.haar_axes = haar_axes
         self.block_rows = block_rows
         self.group_columns = group_columns
         self.size = FIXED_HEADER_SIZE + 8 * len(shape)
         self.nbytes = dtype.itemsize
-        self.columns = math.prod(shape[1:])
+        self.rows = row_count(shape, delta_axis)
+        self.row_shape = row_shape(shape, delta_axis)
+        self.columns = math.prod(self.row_shape)
+        self.row_haar_axes = row_haar_axes(len(shape), delta_axis, haar_axes)
 
 
 def parse_header(chunk):
@@ -340,7 +392,9 @@ def parse_header(chunk):
 
     magic = chunk[0:4]
     version_major, version_minor, dtype_code, ndim = chunk[4], chunk[5], chunk[6], chunk[7]
-    flags, block_rows, group_columns, reserved = struct.unpack_from("<4I", chunk, 8)
+    delta_axis = chunk[8]
+    reserved = chunk[9:12]
+    block_rows, group_columns, haar_mask = struct.unpack_from("<3I", chunk, 12)
     if magic != MAGIC:
         raise DecodeError(2, f"the magic is {magic!r}")
     if (version_major, version_minor) != (VERSION_MAJOR, VERSION_MINOR):
@@ -349,12 +403,16 @@ def parse_header(chunk):
     dtype = dtype_from_code(dtype_code)
     if dtype is None:
         raise DecodeError(3, f"dtype is 0x{dtype_code:02x}")
-    if flags != 0:
-        raise DecodeError(3, f"flags is 0x{flags:08x}")
-    if reserved != 0:
-        raise DecodeError(3, f"the reserved field is 0x{reserved:08x}")
     if not 1 <= ndim <= MAX_NDIM:
         raise DecodeError(3, f"ndim is {ndim}")
+    if delta_axis >= ndim and delta_axis != NO_DELTA_AXIS:
+        raise DecodeError(3, f"delta_axis is {delta_axis}, and ndim is {ndim}")
+    if any(reserved):
+        raise DecodeError(3, f"the reserved field is {reserved.hex()}")
+    if haar_mask >> ndim:
+        raise DecodeError(3, f"haar_axes is 0x{haar_mask:08x}, and ndim is {ndim}")
+    if delta_axis != NO_DELTA_AXIS and (haar_mask >> delta_axis) & 1:
+        raise DecodeError(3, f"haar_axes is 0x{haar_mask:08x}, which holds the difference axis {delta_axis}")
     if block_rows == 0:
         raise DecodeError(3, "block_rows is 0")
 
@@ -371,10 +429,11 @@ def parse_header(chunk):
     if elements * dtype.itemsize > MAX_U64:
         raise DecodeError(5, f"the decoded size is {elements * dtype.itemsize} bytes")
 
-    header = Header(dtype, shape, block_rows, group_columns)
+    haar_axes = tuple(axis for axis in range(ndim) if (haar_mask >> axis) & 1)
+    header = Header(dtype, shape, block_rows, group_columns, None if delta_axis == NO_DELTA_AXIS else delta_axis, haar_axes)
     if group_columns != header.columns:
         raise DecodeError(6, f"group_columns is {group_columns}, and C is {header.columns}")
-    largest_tile = min(shape[0], block_rows) * min(header.columns, group_columns)
+    largest_tile = min(header.rows, block_rows) * min(header.columns, group_columns)
     if largest_tile > MAX_TILE_ELEMENTS:
         raise DecodeError(6, f"tile 0 has {largest_tile} elements")
     return header
@@ -394,7 +453,7 @@ def parse_directory(chunk, header):
     """Section 6.2, with conditions 7 to 10 of section 7."""
     nbytes = header.nbytes
     entry_size = 1 + 5 * nbytes
-    tiles = ceil_div(header.shape[0], header.block_rows)
+    tiles = ceil_div(header.rows, header.block_rows)
     directory_end = header.size + tiles * entry_size
     if directory_end > MAX_U64:
         raise DecodeError(7, f"the header and the directory take {directory_end} bytes")
@@ -423,7 +482,7 @@ def parse_directory(chunk, header):
             if coding not in CODINGS:
                 raise DecodeError(8, f"plane {k} of tile {t} has coding {coding}")
 
-    shapes = tile_shapes(header.shape[0], header.columns, header.block_rows)
+    shapes = tile_shapes(header.rows, header.columns, header.block_rows)
     for t, (_, codings, lengths) in enumerate(raw_entries):
         plane_size = shapes[t][0] * shapes[t][1]
         for k, (coding, length) in enumerate(zip(codings, lengths)):
@@ -461,8 +520,8 @@ def decode(chunk):
     header = parse_header(chunk)
     entries = parse_directory(chunk, header)
     unsigned = unsigned_of_width(header.nbytes)
-    rows = np.empty((header.shape[0], header.columns), dtype=unsigned)
-    shapes = tile_shapes(header.shape[0], header.columns, header.block_rows)
+    rows = np.empty((header.rows, header.columns), dtype=unsigned)
+    shapes = tile_shapes(header.rows, header.columns, header.block_rows)
     for t, (entry, shape) in enumerate(zip(entries, shapes)):
         plane_size = shape[0] * shape[1]
         low_data = chunk[entry.offset : entry.offset + entry.low_length]
@@ -475,25 +534,25 @@ def decode(chunk):
         l = unpack_low_bits(low_data, plane_size, entry.split, unsigned).reshape(shape)
         z = unsplit(h, l, entry.split)
         first_row = t * header.block_rows
-        rows[first_row : first_row + shape[0]] = inverse_transform_tile(z, entry.mode)
-    return rows.view(header.dtype).reshape(header.shape)
+        rows[first_row : first_row + shape[0]] = inverse_transform_tile(z, entry.mode, header.row_shape, header.row_haar_axes)
+    return chunk_of_rows(rows, header.shape, header.delta_axis).view(header.dtype)
 
 
 # Section 8: encoding.
 
 
-def recommended_block_rows(shape, nbytes):
+def recommended_block_rows(shape, nbytes, delta_axis=0):
     """The value of B that section 8 recommends."""
-    n0 = shape[0]
-    columns = math.prod(shape[1:])
+    n = row_count(shape, delta_axis)
+    columns = math.prod(row_shape(shape, delta_axis))
     if columns > MAX_TILE_ELEMENTS:
         raise ValueError(f"a row of {columns} elements does not fit in a tile of at most 2^27 elements")
     row_bytes = columns * nbytes
     by_cache = min(2000, 1_536_000 // row_bytes)
     by_tile_bytes = ceil_div(65_536, row_bytes)
-    longest = min(n0, MAX_TILE_ELEMENTS // columns, max(64, by_tile_bytes, by_cache))
-    tiles = ceil_div(n0, longest)
-    return ceil_div(n0, tiles)
+    longest = min(n, MAX_TILE_ELEMENTS // columns, max(64, by_tile_bytes, by_cache))
+    tiles = ceil_div(n, longest)
+    return ceil_div(n, tiles)
 
 
 def recommended_plane_coding(plane, level=ZSTD_LEVEL, checksum=False):
@@ -522,9 +581,9 @@ def split_rule(z):
     return s
 
 
-def encode_tile(x, mode, split_choice, code_plane):
+def encode_tile(x, mode, split_choice, code_plane, shape=None, axes=(0,)):
     """The directory entry and the data of one tile. split_choice is a split from 0 to 7 or "rule" (section 8)."""
-    z = transform_tile(x, mode)
+    z = transform_tile(x, mode, shape, axes)
     s = split_rule(z) if split_choice == "rule" else split_choice
     entry, data = encode_split_tile(z, mode, s, code_plane)
     if split_choice == "rule" and s > 0 and len(data) > x.nbytes:
@@ -554,14 +613,27 @@ def per_tile(choice, allowed, tiles, what):
     return choices
 
 
-def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial"):
+def check_axes(ndim, delta_axis, haar_axes):
+    """The Haar axes of a chunk to encode, or ValueError for axes that condition 3 of section 7 rejects."""
+    if delta_axis is not None and delta_axis not in range(ndim):
+        raise ValueError(f"delta_axis {delta_axis} is not an axis of a chunk of {ndim} dimensions")
+    if haar_axes is None:
+        return tuple(axis for axis in range(ndim) if axis != delta_axis)
+    if any(axis not in range(ndim) or axis == delta_axis for axis in haar_axes):
+        raise ValueError(f"haar_axes {haar_axes} are not axes of the chunk other than delta_axis")
+    return tuple(sorted(set(haar_axes)))
+
+
+def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial", delta_axis=0, haar_axes=None):
     """Encode a NumPy array of integers as a chunk.
 
     block_rows is B, by default the value of section 8. mode is 0, 1, "trial"
     (section 8), or a sequence with the mode of each tile. split is a split
     from 0 to 7, "rule" or "trial" (section 8), or a sequence with the split
     of each tile, each a split or "rule". code_plane maps the bytes of a plane
-    to a (coding, data) pair, by default as in section 8.
+    to a (coding, data) pair, by default as in section 8. delta_axis is the
+    difference axis, or None for no difference. haar_axes are the axes of the
+    transform of mode 1, by default every axis but delta_axis.
     """
     array = np.asarray(array)
     if array.ndim < 1 or array.ndim > MAX_NDIM:
@@ -571,38 +643,42 @@ def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial")
     dtype_code = code_from_dtype(array.dtype)
     nbytes = array.dtype.itemsize
     little_endian = array.astype(array.dtype.newbyteorder("<"), copy=False)
-    columns = math.prod(array.shape[1:])
-    rows = np.ascontiguousarray(little_endian).view(unsigned_of_width(nbytes)).reshape(array.shape[0], columns)
+    haar_axes = check_axes(array.ndim, delta_axis, haar_axes)
+    row = row_shape(array.shape, delta_axis)
+    axes = row_haar_axes(array.ndim, delta_axis, haar_axes)
+    rows = rows_of_chunk(np.ascontiguousarray(little_endian).view(unsigned_of_width(nbytes)), delta_axis)
+    n, columns = rows.shape
     if block_rows is None:
-        block_rows = recommended_block_rows(array.shape, nbytes)
+        block_rows = recommended_block_rows(array.shape, nbytes, delta_axis)
     if not 1 <= block_rows <= 2**32 - 1:
         raise ValueError(f"block_rows {block_rows} is not between 1 and 2^32 - 1")
-    if min(array.shape[0], block_rows) * columns > MAX_TILE_ELEMENTS:
+    if min(n, block_rows) * columns > MAX_TILE_ELEMENTS:
         raise ValueError(f"block_rows {block_rows} gives a tile of more than 2^27 elements")
     if code_plane is None:
         code_plane = recommended_plane_coding
 
-    shapes = tile_shapes(array.shape[0], columns, block_rows)
+    shapes = tile_shapes(n, columns, block_rows)
     tiles = [rows[t * block_rows : t * block_rows + shape[0]] for t, shape in enumerate(shapes)]
     # The trials of section 8 code the first tile more than once, so they use a coder without state.
     if mode == "trial":
-        lengths = [len(encode_tile(tiles[0], m, 0, recommended_plane_coding)[1]) for m in MODES]
+        lengths = [len(encode_tile(tiles[0], m, 0, recommended_plane_coding, row, axes)[1]) for m in MODES]
         modes = [0 if lengths[0] <= lengths[1] else 1] * len(tiles)
     else:
         modes = per_tile(mode, MODES, len(tiles), "mode")
     if split == "trial":
-        lengths = [len(encode_tile(tiles[0], modes[0], c, recommended_plane_coding)[1]) for c in ("rule", 0)]
+        lengths = [len(encode_tile(tiles[0], modes[0], c, recommended_plane_coding, row, axes)[1]) for c in ("rule", 0)]
         splits = ["rule" if lengths[0] <= lengths[1] else 0] * len(tiles)
     else:
         splits = per_tile(split, SPLITS + ("rule",), len(tiles), "split")
 
     header = MAGIC + bytes([VERSION_MAJOR, VERSION_MINOR, dtype_code, array.ndim])
-    header += struct.pack("<4I", 0, block_rows, columns, 0)
+    header += bytes([NO_DELTA_AXIS if delta_axis is None else delta_axis, 0, 0, 0])
+    header += struct.pack("<3I", block_rows, columns, sum(1 << axis for axis in haar_axes))
     header += struct.pack(f"<{array.ndim}Q", *array.shape)
     entries = []
     payload = []
     for tile, tile_mode, tile_split in zip(tiles, modes, splits):
-        entry, data = encode_tile(tile, tile_mode, tile_split, code_plane)
+        entry, data = encode_tile(tile, tile_mode, tile_split, code_plane, row, axes)
         entries.append(entry)
         payload.append(data)
     return header + b"".join(entries) + b"".join(payload)

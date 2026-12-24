@@ -42,6 +42,38 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 **Rejected.** The Haar mode for every tile, because it lowers the ratio on most AP-band recordings and on grid data.
 
+## The difference axis and the Haar axes (December 24, 2026)
+
+**Chosen.** Two parameters of the chunk, stored in its header, name the axis along which differences are taken (delta_axis, or none) and the axes of the Haar transform (haar_axes), as [proposed in issue 1](https://github.com/NeurodataWithoutBorders/deltazig/issues/1#issuecomment-7926080996). The defaults are axis 0 and every other axis. With several Haar axes, the transform is separable: each level visits every Haar axis once, and the next level acts on the low-pass part along all of them (`SPEC.md`, section 5.1). A (time, channels) chunk with the defaults has the same tile directory and payload as before. A chunk of three or more dimensions in mode 1 does not, because its row was transformed before as one sequence of C values.
+
+**Measurements** ([`benchmarks/measure_axes.py`](benchmarks/measure_axes.py), on one Apple M5 Max, one thread, libzstd 1.6.0). Each excerpt was encoded as one chunk by the C library, with the B, the zstd level and the trial of the split of section 8. The numbers are compression ratios. "One axis" is the transform before this change.
+
+| Excerpt | Shape | mode 0 | mode 1, one axis | mode 1, each axis | no delta, mode 0 | no delta, mode 1 |
+|---|---|---|---|---|---|---|
+| two-photon, DANDI:000871 | 64 × 512 × 512 | 1.551 | 1.470 | 1.458 | 1.621 | 1.544 |
+| two-photon, DANDI:000219 | 500 × 159 × 161 | 2.991 | 2.919 | 2.937 | 3.236 | 2.948 |
+| two-photon, DANDI:000402 | 500 × 140 × 140 | 1.418 | 1.414 | 1.413 | 1.427 | 1.473 |
+| C. elegans, DANDI:001075 | 57 × 512 × 512 | 3.005 | 2.948 | 2.927 | 3.183 | 3.174 |
+| zebrafish plane, DANDI:000350 | 8 × 940 × 2048 | 3.134 | 3.162 | 3.101 | 2.839 | 3.354 |
+| C. elegans volumes, DANDI:000541 | 32 × 256 × 128 × 21 | 44.814 | 30.348 | 31.860 | 35.319 | 28.524 |
+| sea surface temperature, OISST | 30 × 720 × 1440 | 4.723 | 5.327 | 5.797 | 3.182 | 3.626 |
+| infrared, GOES-16 band 13 | 12 × 1500 × 2500 | 2.246 | 2.331 | 2.413 | 1.906 | 2.277 |
+
+- On the two satellite grids, the transform along latitude and longitude gave the best ratio, 8.8% and 3.5% above the transform along one axis, and 23% and 7% above mode 0.
+- On the six microscopy excerpts, no choice with several Haar axes and differences in time was the best. Five were compressed best with no difference axis (three in mode 0 and two in mode 1), by 4% to 8% over the best choice with differences in time, and the sixth in mode 0 with differences in time.
+- The machine was in use during the measurement, and the speeds of one chunk varied by a factor of two between runs, so only ratios of speeds within a run are given, over four runs on the sea surface temperatures. In mode 1, the chunk was decoded with two Haar axes at 61% to 74% of the speed with one axis. In mode 0, the chunk stored as (latitude, longitude, time) was decoded at 71% to 79% of the speed of the chunk stored as (time, latitude, longitude).
+
+These are single excerpts, from outside the shared benchmark, which holds only electrophysiology, and nobody other than their author has rerun them. They support having the parameters. They are not enough to choose defaults for imaging, or to settle that version 1.0 needs several Haar axes (`SPEC.md`, section 11, question 8).
+
+**Reason.** The position of the time axis is set by the files that already exist and by the way they are read. Zarr's transpose codec could move it, but HDF5 has no such filter, and neither can give a Haar transform along two axes. Holding the axes in the header keeps chunks self-describing, so that the same bytes serve in HDF5 and in Zarr. No difference axis was included now because it costs little (the chunk is one row, so the tiles and the transform need no other case) and because it gave the best ratio on five of the eight excerpts.
+
+**Rejected.**
+
+- Each axis transformed through all of its levels before the next axis. On the first tile of each excerpt, transformed with NumPy (the last table of the script), it gave a lower ratio than the chosen order on all eight excerpts, by 0.6% to 28%.
+- One level only. In the same table, it gave a lower ratio on the two satellite grids (by 1.5% and 4.3%) and on the zebrafish excerpt, and a higher one on the other five, which mode 0 compressed better than either.
+- A header that marks the default Haar axes with a mask of 0. It would have left the existing test files unchanged, but it gives a chunk two forms of the same parameters, and a decoder a rule to apply. The options of the C library and the cd_values do use 0 for the default.
+- Tiles for a chunk with no difference axis. They would need another axis along which to divide the chunk, or Haar axes that a tile cuts. This can be added in a later minor version.
+
 ## The split (December 21, 2026)
 
 **Chosen.** Each tile has a split s from 0 to 7, stored in bits 2 to 4 of the byte that holds its mode. The low s bits of each zigzagged value are stored packed before the tile's planes, and the byte planes hold the rest of the value (`SPEC.md`, section 5, step 4, and section 6.3). The encoder chooses s for each tile by a rule, and a trial on the first tile of each chunk decides whether the rule is used in that chunk (`SPEC.md`, section 8). Splits of 8 or more are not defined, because a plane of random bytes stored as it is takes as many bytes as 8 random bits for each value, so a split of s + 8 gives a tile no shorter than a split of s. A split of 0 writes the same bytes as before the split was defined, so chunks written before it are still valid, and a decoder that does not know the split rejects a chunk that uses it (condition 8), because the bits that hold the split were required to be 0.
