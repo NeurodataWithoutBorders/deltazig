@@ -11,6 +11,64 @@
 #error "deltazig is built for little-endian processors only"
 #endif
 
+/* The number of rows that load_rows and store_rows copy at a time. */
+#define ROWS_PER_COPY 32u
+
+/* What mode 1 does to a row: nothing, the transform of one axis that takes the whole row, or that of section 5.1 in general. */
+typedef enum haar_kind { HAAR_IDENTITY, HAAR_WHOLE_ROW, HAAR_ALONG_AXES } haar_kind;
+
+/*
+ * The Haar transform of a row (section 5.1). The axes are those of the row,
+ * without the axes of one element, and with neighboring axes that are not Haar
+ * axes joined into one, which changes neither the positions nor the values.
+ * ndim is at least 1 if kind is HAAR_ALONG_AXES.
+ */
+typedef struct haar_plan {
+    haar_kind kind;
+    unsigned ndim;
+    int levels;
+    size_t length[DZ_MAX_NDIM];
+    size_t stride[DZ_MAX_NDIM];
+    uint8_t haar[DZ_MAX_NDIM];
+} haar_plan;
+
+/* The active length of an axis at a level (level 0 is the first): its length halved level times, rounded up. */
+static size_t active_length(const haar_plan *plan, int level, unsigned axis) {
+    size_t n = plan->length[axis];
+    return plan->haar[axis] ? ((n - 1) >> level) + 1 : n;
+}
+
+static void active_region(const haar_plan *plan, int level, size_t *active) {
+    for (unsigned d = 0; d < plan->ndim; d++) {
+        active[d] = active_length(plan, level, d);
+    }
+}
+
+static size_t region_offset(const haar_plan *plan, const size_t *index) {
+    size_t offset = 0;
+    for (unsigned d = 0; d < plan->ndim; d++) {
+        offset += index[d] * plan->stride[d];
+    }
+    return offset;
+}
+
+/*
+ * Moves index to the next position of the active region along the axes other
+ * than axis and the last one, or returns 0 after the last position.
+ */
+static int next_line(const haar_plan *plan, const size_t *active, unsigned axis, size_t *index) {
+    for (unsigned d = plan->ndim - 1; d-- > 0;) {
+        if (d == axis) {
+            continue;
+        }
+        if (++index[d] < active[d]) {
+            return 1;
+        }
+        index[d] = 0;
+    }
+    return 0;
+}
+
 #define DZ_BITS 8
 #include "kernels.h"
 #undef DZ_BITS
@@ -70,7 +128,7 @@ const char *dz_status_string(int status) {
     case DZ_OK: return "success";
     case DZ_ERROR_CHUNK_TOO_SHORT: return "the chunk is shorter than 24 bytes";
     case DZ_ERROR_MAGIC_OR_VERSION: return "the magic does not match, or the version is not supported";
-    case DZ_ERROR_HEADER_FIELD: return "dtype, flags, the reserved field, ndim or block_rows is invalid";
+    case DZ_ERROR_HEADER_FIELD: return "dtype, ndim, delta_axis, the reserved field, haar_axes or block_rows is invalid";
     case DZ_ERROR_HEADER_TOO_SHORT: return "the chunk is shorter than the header";
     case DZ_ERROR_SHAPE: return "a dimension is 0, or the number of elements or the decoded size exceeds 2^64 - 1";
     case DZ_ERROR_TILES: return "group_columns differs from C, or a tile has more than 2^27 elements";
@@ -139,7 +197,65 @@ static unsigned dtype_bytes(uint8_t dtype) {
 
 /* The number of rows of tile t (section 4). With G = C, tile t is row block t. */
 static uint64_t tile_rows(const dz_info *info, uint64_t t) {
-    return min_u64(info->block_rows, info->shape[0] - t * info->block_rows);
+    return min_u64(info->block_rows, info->rows - t * info->block_rows);
+}
+
+/* Section 7, condition 3: whether the axes are valid for a chunk of ndim dimensions, from 1 to 32. */
+static int valid_axes(unsigned ndim, uint8_t delta_axis, uint32_t haar_axes) {
+    if ((uint64_t)haar_axes >> ndim != 0) {
+        return 0;
+    }
+    return delta_axis == DZ_NO_DELTA_AXIS || (delta_axis < ndim && ((haar_axes >> delta_axis) & 1u) == 0);
+}
+
+/*
+ * The products of the dimensions before and after the difference axis, whose
+ * product is C. Without a difference axis, the chunk is one row, in C order.
+ */
+static void row_layout(unsigned ndim, const uint64_t *shape, uint8_t delta_axis, uint64_t *outer, uint64_t *inner) {
+    *outer = 1;
+    *inner = 1;
+    for (unsigned d = 0; d < ndim; d++) {
+        if (delta_axis == DZ_NO_DELTA_AXIS || d > delta_axis) {
+            *inner *= shape[d];
+        } else if (d < delta_axis) {
+            *outer *= shape[d];
+        }
+    }
+}
+
+/* The transform of mode 1 for the rows of a chunk with valid axes and rows of at most 2^27 elements. */
+static haar_plan plan_haar(unsigned ndim, const uint64_t *shape, uint8_t delta_axis, uint32_t haar_axes) {
+    haar_plan plan;
+    memset(&plan, 0, sizeof(plan));
+    unsigned count = 0;
+    for (unsigned d = 0; d < ndim; d++) {
+        if (d == delta_axis || shape[d] == 1) {
+            continue;
+        }
+        uint8_t haar = (haar_axes >> d) & 1u;
+        if (haar) {
+            int levels = 0;
+            for (uint64_t n = shape[d]; n >= 2; n -= n / 2) {
+                levels++;
+            }
+            plan.levels = levels > plan.levels ? levels : plan.levels;
+            count++;
+        } else if (plan.ndim > 0 && !plan.haar[plan.ndim - 1]) {
+            plan.length[plan.ndim - 1] *= (size_t)shape[d];
+            continue;
+        }
+        plan.length[plan.ndim] = (size_t)shape[d];
+        plan.haar[plan.ndim] = haar;
+        plan.ndim++;
+    }
+    size_t stride = 1;
+    for (unsigned d = plan.ndim; d-- > 0;) {
+        plan.stride[d] = stride;
+        stride *= plan.length[d];
+    }
+    plan.kind = count == 0 ? HAAR_IDENTITY : plan.ndim == 1 ? HAAR_WHOLE_ROW : HAAR_ALONG_AXES;
+    return plan;
 }
 
 /* The fields of a transform byte (section 6.2), and the length of the low bits of n values (section 6.3). */
@@ -248,12 +364,13 @@ static int check_header(const uint8_t *chunk, size_t size, dz_info *info, size_t
     memset(info, 0, sizeof(*info));
     info->dtype = chunk[6];
     info->ndim = chunk[7];
-    uint32_t flags = read_u32(chunk + 8);
+    info->delta_axis = chunk[8];
     info->block_rows = read_u32(chunk + 12);
     info->group_columns = read_u32(chunk + 16);
-    uint32_t reserved = read_u32(chunk + 20);
-    if (!valid_dtype(info->dtype) || flags != 0 || reserved != 0 || info->ndim == 0 ||
-        info->ndim > DZ_MAX_NDIM || info->block_rows == 0) {
+    info->haar_axes = read_u32(chunk + 20);
+    if (!valid_dtype(info->dtype) || info->ndim == 0 || info->ndim > DZ_MAX_NDIM ||
+        !valid_axes(info->ndim, info->delta_axis, info->haar_axes) || chunk[9] != 0 || chunk[10] != 0 ||
+        chunk[11] != 0 || info->block_rows == 0) {
         return DZ_ERROR_HEADER_FIELD;
     }
     *header_size = FIXED_HEADER_SIZE + 8u * info->ndim;
@@ -274,16 +391,16 @@ static int check_header(const uint8_t *chunk, size_t size, dz_info *info, size_t
     if (overflow || mul_u64(elements, dtype_bytes(info->dtype), &info->decoded_size)) {
         return DZ_ERROR_SHAPE;
     }
-    /* The product of the shape fits, so the product of its last dimensions fits too. */
-    info->columns = elements / info->shape[0];
+    info->rows = info->delta_axis == DZ_NO_DELTA_AXIS ? 1 : info->shape[info->delta_axis];
+    info->columns = elements / info->rows;
     if (info->group_columns != info->columns) {
         return DZ_ERROR_TILES;
     }
-    /* columns = G < 2^32 and min(n0, B) < 2^32, so the product fits. */
-    if (min_u64(info->shape[0], info->block_rows) * info->columns > MAX_TILE_ELEMENTS) {
+    /* columns = G < 2^32 and min(N, B) < 2^32, so the product fits. */
+    if (min_u64(info->rows, info->block_rows) * info->columns > MAX_TILE_ELEMENTS) {
         return DZ_ERROR_TILES;
     }
-    info->tiles = (info->shape[0] - 1) / info->block_rows + 1;
+    info->tiles = (info->rows - 1) / info->block_rows + 1;
     return DZ_OK;
 }
 
@@ -439,6 +556,27 @@ static int reserve(dz_context *context, size_t size) {
     return DZ_OK;
 }
 
+/* load_rows and store_rows of kernels.h, for elements of planes bytes. */
+static void load_tile(const uint8_t *x, size_t outer, size_t length, size_t inner, size_t rows, unsigned planes,
+                      void *out) {
+    switch (planes) {
+    case 1: load_rows_8(x, outer, length, inner, rows, out); break;
+    case 2: load_rows_16((const uint16_t *)x, outer, length, inner, rows, out); break;
+    case 4: load_rows_32((const uint32_t *)x, outer, length, inner, rows, out); break;
+    default: load_rows_64((const uint64_t *)x, outer, length, inner, rows, out); break;
+    }
+}
+
+static void store_tile(const void *in, size_t outer, size_t length, size_t inner, size_t rows, unsigned planes,
+                       uint8_t *x) {
+    switch (planes) {
+    case 1: store_rows_8(in, outer, length, inner, rows, x); break;
+    case 2: store_rows_16(in, outer, length, inner, rows, (uint16_t *)x); break;
+    case 4: store_rows_32(in, outer, length, inner, rows, (uint32_t *)x); break;
+    default: store_rows_64(in, outer, length, inner, rows, (uint64_t *)x); break;
+    }
+}
+
 static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_size, uint64_t first_row,
                        uint64_t row_count, int whole_chunk, uint8_t *values, size_t values_capacity,
                        dz_info *info) {
@@ -452,10 +590,10 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
         return status;
     }
     if (whole_chunk) {
-        row_count = info->shape[0];
+        row_count = info->rows;
     }
     unsigned planes = dtype_bytes(info->dtype);
-    if (first_row > info->shape[0] || row_count > info->shape[0] - first_row ||
+    if (first_row > info->rows || row_count > info->rows - first_row ||
         (uintptr_t)values % planes != 0) {
         return DZ_ERROR_ARGUMENT;
     }
@@ -469,15 +607,20 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
     }
 
     /*
-     * Workspace: a buffer for each plane, the rows of decode_tile, and two rows
-     * of acc. A tile and a row hold at most 2^27 elements, so each size is less
+     * Workspace: a buffer for each plane, the rows of decode_tile, two rows of
+     * acc, and, if the rows are not consecutive in the output, the decoded rows
+     * of a tile. A tile and a row hold at most 2^27 elements, so each size is less
      * than 2^34 bytes, but the total can exceed SIZE_MAX where size_t has 32 bits.
      */
-    uint64_t tile_elements = min_u64(info->shape[0], info->block_rows) * info->columns;
+    uint64_t outer, inner;
+    row_layout(info->ndim, info->shape, info->delta_axis, &outer, &inner);
+    haar_plan plan = plan_haar(info->ndim, info->shape, info->delta_axis, info->haar_axes);
+    uint64_t tile_elements = min_u64(info->rows, info->block_rows) * info->columns;
     uint64_t plane_buffer = align_up(tile_elements);
     uint64_t row_work = align_up((2 * info->columns + 4) * planes);
     uint64_t acc_size = align_up(2 * row_bytes);
-    uint64_t work_size = planes * plane_buffer + row_work + acc_size;
+    uint64_t rows_size = outer > 1 ? align_up(tile_elements * planes) : 0;
+    uint64_t work_size = planes * plane_buffer + row_work + acc_size + rows_size;
     if (work_size > SIZE_MAX) {
         return DZ_ERROR_SIZE_LIMIT;
     }
@@ -488,6 +631,7 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
     uint8_t *work = context->work;
     void *row = work + (size_t)(planes * plane_buffer);
     void *acc = work + (size_t)(planes * plane_buffer + row_work);
+    void *tile_values = work + (size_t)(planes * plane_buffer + row_work + acc_size);
 
     uint64_t entry_size = 1u + 5u * planes;
     const uint8_t *directory = chunk + header_size;
@@ -505,7 +649,7 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
     }
     for (uint64_t t = first_tile; t <= last_tile; t++) {
         const uint8_t *entry = directory + t * entry_size;
-        int mode = transform_mode(entry[0]);
+        const haar_plan *tile_plan = transform_mode(entry[0]) == DZ_MODE_HAAR ? &plan : NULL;
         unsigned split = transform_split(entry[0]);
         uint64_t tile_start = t * info->block_rows;
         uint64_t rows = tile_rows(info, t);
@@ -543,13 +687,18 @@ static int decode_rows(dz_context *context, const uint8_t *chunk, size_t chunk_s
         /* first and last are at most rows, which is at most 2^27. */
         size_t first = (size_t)(first_row > tile_start ? first_row - tile_start : 0);
         size_t last = (size_t)min_u64(rows, end_row - tile_start);
-        uint8_t *out = values + (size_t)((tile_start + first - first_row) * row_bytes);
+        /* Where row first of the tile starts in values, and where decode_tile writes the rows. */
+        uint8_t *destination = values + (size_t)((tile_start + first - first_row) * inner * planes);
+        void *out = outer > 1 ? tile_values : destination;
         size_t columns = (size_t)info->columns;
         switch (planes) {
-        case 1: decode_tile_8(plane_data, columns, mode, first, last, (uint8_t *)out, row, acc); break;
-        case 2: decode_tile_16(plane_data, columns, mode, first, last, (uint16_t *)out, row, acc); break;
-        case 4: decode_tile_32(plane_data, columns, mode, first, last, (uint32_t *)out, row, acc); break;
-        default: decode_tile_64(plane_data, columns, mode, first, last, (uint64_t *)out, row, acc); break;
+        case 1: decode_tile_8(plane_data, columns, tile_plan, first, last, out, row, acc); break;
+        case 2: decode_tile_16(plane_data, columns, tile_plan, first, last, out, row, acc); break;
+        case 4: decode_tile_32(plane_data, columns, tile_plan, first, last, out, row, acc); break;
+        default: decode_tile_64(plane_data, columns, tile_plan, first, last, out, row, acc); break;
+        }
+        if (outer > 1) {
+            store_tile(tile_values, (size_t)outer, (size_t)row_count, (size_t)inner, last - first, planes, destination);
         }
     }
     return DZ_OK;
@@ -577,13 +726,15 @@ int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size, ui
 /* Encoding. */
 
 dz_encode_options dz_default_options(void) {
-    dz_encode_options options = {0, DZ_MODE_TRIAL, 1, 0, DZ_SPLIT_TRIAL};
+    dz_encode_options options = {0, DZ_MODE_TRIAL, 1, 0, DZ_SPLIT_TRIAL, 0, DZ_HAAR_AXES_DEFAULT};
     return options;
 }
 
-/* Checks the type and shape of a chunk to encode, and sets the number of columns. */
-static int check_shape(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint64_t *columns) {
-    if (!valid_dtype(dtype) || ndim == 0 || ndim > DZ_MAX_NDIM || shape == NULL) {
+/* Checks the type, shape and difference axis of a chunk to encode, and sets the numbers of rows and columns. */
+static int check_shape(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint8_t delta_axis, uint64_t *rows,
+                       uint64_t *columns) {
+    if (!valid_dtype(dtype) || ndim == 0 || ndim > DZ_MAX_NDIM || shape == NULL ||
+        !valid_axes(ndim, delta_axis, 0)) {
         return DZ_ERROR_ARGUMENT;
     }
     uint64_t elements = 1;
@@ -596,7 +747,8 @@ static int check_shape(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint6
     if (mul_u64(elements, dtype_bytes(dtype), &size)) {
         return DZ_ERROR_ARGUMENT;
     }
-    *columns = elements / shape[0];
+    *rows = delta_axis == DZ_NO_DELTA_AXIS ? 1 : shape[delta_axis];
+    *columns = elements / *rows;
     if (*columns > MAX_TILE_ELEMENTS) {
         return DZ_ERROR_ARGUMENT;
     }
@@ -606,9 +758,9 @@ static int check_shape(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint6
     return DZ_OK;
 }
 
-uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *shape) {
-    uint64_t columns;
-    if (check_shape(dtype, ndim, shape, &columns) != DZ_OK) {
+uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint8_t delta_axis) {
+    uint64_t chunk_rows, columns;
+    if (check_shape(dtype, ndim, shape, delta_axis, &chunk_rows, &columns) != DZ_OK) {
         return 0;
     }
     uint64_t row_bytes = columns * dtype_bytes(dtype);
@@ -617,26 +769,27 @@ uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *
     uint64_t rows = by_cache > by_tile_bytes ? by_cache : by_tile_bytes;
     rows = rows > 64 ? rows : 64;
     rows = min_u64(rows, MAX_TILE_ELEMENTS / columns);
-    rows = min_u64(rows, shape[0]);
+    rows = min_u64(rows, chunk_rows);
     /* Tiles of nearly equal length, as many as tiles of the longest length would need. */
-    uint64_t tiles = (shape[0] - 1) / rows + 1;
-    return (uint32_t)((shape[0] - 1) / tiles + 1);
+    uint64_t tiles = (chunk_rows - 1) / rows + 1;
+    return (uint32_t)((chunk_rows - 1) / tiles + 1);
 }
 
-size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows) {
-    uint64_t columns;
-    if (check_shape(dtype, ndim, shape, &columns) != DZ_OK) {
+size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint8_t delta_axis,
+                             uint32_t block_rows) {
+    uint64_t rows, columns;
+    if (check_shape(dtype, ndim, shape, delta_axis, &rows, &columns) != DZ_OK) {
         return 0;
     }
     if (block_rows == 0) {
-        block_rows = dz_recommended_block_rows(dtype, ndim, shape);
+        block_rows = dz_recommended_block_rows(dtype, ndim, shape, delta_axis);
     }
-    if (min_u64(shape[0], block_rows) * columns > MAX_TILE_ELEMENTS) {
+    if (min_u64(rows, block_rows) * columns > MAX_TILE_ELEMENTS) {
         return 0;
     }
-    uint64_t tiles = (shape[0] - 1) / block_rows + 1;
+    uint64_t tiles = (rows - 1) / block_rows + 1;
     uint64_t directory;
-    uint64_t data = shape[0] * columns * dtype_bytes(dtype); /* fits, by check_shape */
+    uint64_t data = rows * columns * dtype_bytes(dtype); /* fits, by check_shape */
     uint64_t total;
     if (mul_u64(tiles, 1u + 5u * dtype_bytes(dtype), &directory) ||
         add_u64(FIXED_HEADER_SIZE + 8u * ndim, directory, &total) || add_u64(total, data, &total) ||
@@ -658,13 +811,13 @@ typedef struct coded_tile {
 } coded_tile;
 
 /* Section 5, steps 1 to 3: transforms one tile into the plane buffers, as the byte planes of z. */
-static void transform_tile(const uint8_t *x, size_t rows, size_t columns, unsigned planes, int mode,
+static void transform_tile(const uint8_t *x, size_t rows, size_t columns, unsigned planes, const haar_plan *plan,
                            uint8_t *const *plane_buffers, void *row) {
     switch (planes) {
-    case 1: encode_tile_8(x, rows, columns, mode, plane_buffers, row); break;
-    case 2: encode_tile_16((const uint16_t *)x, rows, columns, mode, plane_buffers, row); break;
-    case 4: encode_tile_32((const uint32_t *)x, rows, columns, mode, plane_buffers, row); break;
-    default: encode_tile_64((const uint64_t *)x, rows, columns, mode, plane_buffers, row); break;
+    case 1: encode_tile_8(x, rows, columns, plan, plane_buffers, row); break;
+    case 2: encode_tile_16((const uint16_t *)x, rows, columns, plan, plane_buffers, row); break;
+    case 4: encode_tile_32((const uint32_t *)x, rows, columns, plan, plane_buffers, row); break;
+    default: encode_tile_64((const uint64_t *)x, rows, columns, plan, plane_buffers, row); break;
     }
 }
 
@@ -798,19 +951,20 @@ static int code_tile(dz_context *context, uint8_t *const *plane_buffers, size_t 
 }
 
 /*
- * Transforms and codes one tile in the given mode, with s = 0, or with the
+ * Transforms and codes one tile in mode 1 if plan is given, or in mode 0 if it
+ * is NULL, with s = 0, or with the
  * split of section 8's rule if use_rule is set. A tile that the split makes
  * longer than its values is encoded with s = 0 (section 8).
  */
 static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_t columns, unsigned planes,
-                       int mode, int use_rule, uint8_t *const *plane_buffers, void *row, uint8_t *arena,
+                       const haar_plan *plan, int use_rule, uint8_t *const *plane_buffers, void *row, uint8_t *arena,
                        size_t slot_size, coded_tile *coded) {
     size_t plane_size = rows * columns;
-    transform_tile(x, rows, columns, planes, mode, plane_buffers, row);
+    transform_tile(x, rows, columns, planes, plan, plane_buffers, row);
     unsigned split = use_rule ? recommended_split(plane_buffers, planes, plane_size) : 0;
     int status = code_tile(context, plane_buffers, plane_size, planes, split, arena, slot_size, coded);
     if (status == DZ_OK && split != 0 && coded->total > (uint64_t)plane_size * planes) {
-        transform_tile(x, rows, columns, planes, mode, plane_buffers, row);
+        transform_tile(x, rows, columns, planes, plan, plane_buffers, row);
         status = code_tile(context, plane_buffers, plane_size, planes, 0, arena, slot_size, coded);
     }
     return status;
@@ -819,7 +973,7 @@ static int encode_tile(dz_context *context, const uint8_t *x, size_t rows, size_
 int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t ndim, const uint64_t *shape,
               const dz_encode_options *options, void *chunk, size_t chunk_capacity, size_t *chunk_size) {
     dz_encode_options defaults = dz_default_options();
-    uint64_t columns;
+    uint64_t chunk_rows, columns;
     if (options == NULL) {
         options = &defaults;
     }
@@ -828,30 +982,43 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         (options->split != DZ_SPLIT_TRIAL && options->split != DZ_SPLIT_NONE && options->split != DZ_SPLIT_RULE)) {
         return DZ_ERROR_ARGUMENT;
     }
-    int status = check_shape(dtype, ndim, shape, &columns);
+    int status = check_shape(dtype, ndim, shape, options->delta_axis, &chunk_rows, &columns);
     if (status != DZ_OK) {
         return status;
+    }
+    uint32_t haar_axes = options->haar_axes;
+    if (haar_axes == DZ_HAAR_AXES_DEFAULT) {
+        haar_axes = UINT32_MAX >> (32 - ndim);
+        if (options->delta_axis != DZ_NO_DELTA_AXIS) {
+            haar_axes &= ~(UINT32_C(1) << options->delta_axis);
+        }
+    }
+    if (!valid_axes(ndim, options->delta_axis, haar_axes)) {
+        return DZ_ERROR_ARGUMENT;
     }
     if ((uintptr_t)values % dtype_bytes(dtype) != 0) {
         return DZ_ERROR_ARGUMENT;
     }
-    uint32_t block_rows = options->block_rows ? options->block_rows : dz_recommended_block_rows(dtype, ndim, shape);
-    uint64_t max_rows = min_u64(shape[0], block_rows);
+    uint32_t block_rows = options->block_rows ? options->block_rows : dz_recommended_block_rows(dtype, ndim, shape, options->delta_axis);
+    uint64_t max_rows = min_u64(chunk_rows, block_rows);
     if (max_rows * columns > MAX_TILE_ELEMENTS) {
         return DZ_ERROR_ARGUMENT;
     }
+    uint64_t outer, inner;
+    row_layout(ndim, shape, options->delta_axis, &outer, &inner);
+    haar_plan plan = plan_haar(ndim, shape, options->delta_axis, haar_axes);
     /*
-     * A row of one value is not changed by the Haar transform, so with one
-     * column both modes give tiles of the same length, and the trial chooses
-     * mode 0 without encoding the first tile twice.
+     * If every Haar axis has one element, or there is none, the Haar transform
+     * changes no value, so both modes give tiles of the same length, and the
+     * trial chooses mode 0 without encoding the first tile twice.
      */
-    int mode = options->mode == DZ_MODE_TRIAL && columns == 1 ? 0 : options->mode;
+    int mode = options->mode == DZ_MODE_TRIAL && plan.kind == HAAR_IDENTITY ? 0 : options->mode;
     int trial = mode == DZ_MODE_TRIAL;
     unsigned planes = dtype_bytes(dtype);
     /* With one byte plane, the rule gives s = 0, so the trial of the split would compare a tile with itself. */
     int use_rule = options->split == DZ_SPLIT_RULE;
     int split_trial = options->split == DZ_SPLIT_TRIAL && planes > 1;
-    uint64_t tiles = (shape[0] - 1) / block_rows + 1;
+    uint64_t tiles = (chunk_rows - 1) / block_rows + 1;
     size_t header_size = FIXED_HEADER_SIZE + 8u * ndim;
     size_t entry_size = 1u + 5u * planes;
     /* With one-byte elements, one column and B = 1, the directory is larger than the values. */
@@ -866,8 +1033,9 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     }
 
     /*
-     * Workspace: a buffer for each plane, the rows of encode_tile, and an arena
-     * of the coded planes and the low bits of a tile, twice for the trials of
+     * Workspace: a buffer for each plane, the rows of encode_tile, the values of
+     * a tile if its rows are not consecutive in the chunk, and an arena of the
+     * coded planes and the low bits of a tile, twice for the trials of
      * the first tile, which keep the shorter tile so far in one arena and code
      * the next candidate in the other. A tile and a row hold at most 2^27
      * elements, so each size is less than 2^36 bytes, but the total can exceed
@@ -876,10 +1044,11 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     size_t tile_elements = (size_t)(max_rows * columns);
     uint64_t plane_buffer = align_up(tile_elements);
     uint64_t row_buffer = align_up((3 * columns + 4) * planes);
+    uint64_t rows_buffer = outer > 1 ? align_up((uint64_t)tile_elements * planes) : 0;
     uint64_t slot_bytes = align_up(ZSTD_compressBound(tile_elements));
     uint64_t arena_size = (planes + 1) * slot_bytes;
     unsigned arena_count = trial || split_trial ? 2u : 1u;
-    uint64_t work_size = planes * plane_buffer + row_buffer + arena_count * arena_size;
+    uint64_t work_size = planes * plane_buffer + row_buffer + rows_buffer + arena_count * arena_size;
     if (work_size > SIZE_MAX) {
         return DZ_ERROR_SIZE_LIMIT;
     }
@@ -894,8 +1063,9 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
         plane_buffers[k] = work + (size_t)(k * plane_buffer);
     }
     void *row = work + (size_t)(planes * plane_buffer);
-    uint8_t *arenas[2] = {work + (size_t)(planes * plane_buffer + row_buffer),
-                          arena_count == 2 ? work + (size_t)(planes * plane_buffer + row_buffer + arena_size) : NULL};
+    uint8_t *tile_values = work + (size_t)(planes * plane_buffer + row_buffer);
+    uint8_t *arenas[2] = {tile_values + (size_t)rows_buffer,
+                          arena_count == 2 ? tile_values + (size_t)(rows_buffer + arena_size) : NULL};
 
     ZSTD_CCtx_reset(context->cctx, ZSTD_reset_session_and_parameters);
     if (ZSTD_isError(ZSTD_CCtx_setParameter(context->cctx, ZSTD_c_compressionLevel, options->zstd_level)) ||
@@ -911,29 +1081,33 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
     out[5] = DZ_FORMAT_VERSION_MINOR;
     out[6] = dtype;
     out[7] = ndim;
-    write_le(out + 8, 0, 4);
+    write_le(out + 8, options->delta_axis, 4); /* and the reserved field, of 3 bytes */
     write_le(out + 12, block_rows, 4);
     write_le(out + 16, columns, 4);
-    write_le(out + 20, 0, 4);
+    write_le(out + 20, haar_axes, 4);
     for (unsigned d = 0; d < ndim; d++) {
         write_le(out + FIXED_HEADER_SIZE + 8u * d, shape[d], 8);
     }
 
     const uint8_t *rows_in = values;
-    size_t row_bytes = (size_t)columns * planes;
+    size_t step = (size_t)inner * planes; /* from one row to the next, in bytes */
     size_t offset = directory_end;
     for (uint64_t t = 0; t < tiles; t++) {
-        size_t rows = (size_t)min_u64(block_rows, shape[0] - t * block_rows);
-        const uint8_t *x = rows_in + (size_t)(t * block_rows) * row_bytes;
+        size_t rows = (size_t)min_u64(block_rows, chunk_rows - t * block_rows);
+        const uint8_t *x = rows_in + (size_t)(t * block_rows) * step;
+        if (outer > 1) {
+            load_tile(x, (size_t)outer, (size_t)chunk_rows, (size_t)inner, rows, planes, tile_values);
+            x = tile_values;
+        }
         coded_tile coded;
         if (t == 0 && arena_count == 2) {
             /* The trials of section 8: arenas[kept] holds the tile that is kept so far. */
             int kept = 0;
-            status = encode_tile(context, x, rows, (size_t)columns, planes, trial ? 0 : mode, 0, plane_buffers,
+            status = encode_tile(context, x, rows, (size_t)columns, planes, mode == DZ_MODE_HAAR ? &plan : NULL, 0, plane_buffers,
                                  row, arenas[0], slot_size, &coded);
             if (status == DZ_OK && trial) {
                 coded_tile haar;
-                status = encode_tile(context, x, rows, (size_t)columns, planes, 1, 0, plane_buffers, row,
+                status = encode_tile(context, x, rows, (size_t)columns, planes, &plan, 0, plane_buffers, row,
                                      arenas[1], slot_size, &haar);
                 mode = status == DZ_OK && haar.total < coded.total ? 1 : 0;
                 if (mode == 1) {
@@ -957,7 +1131,7 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
                  * the mode, and the fixed mode otherwise.
                  */
                 if (trial && mode == 0) {
-                    transform_tile(x, rows, (size_t)columns, planes, mode, plane_buffers, row);
+                    transform_tile(x, rows, (size_t)columns, planes, NULL, plane_buffers, row);
                 }
                 unsigned split = recommended_split(plane_buffers, planes, plane_size);
                 use_rule = 1;
@@ -977,8 +1151,8 @@ int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t nd
                 return status;
             }
         } else {
-            status = encode_tile(context, x, rows, (size_t)columns, planes, mode, use_rule, plane_buffers, row,
-                                 arenas[0], slot_size, &coded);
+            status = encode_tile(context, x, rows, (size_t)columns, planes, mode == DZ_MODE_HAAR ? &plan : NULL, use_rule,
+                                 plane_buffers, row, arenas[0], slot_size, &coded);
             if (status != DZ_OK) {
                 return status;
             }

@@ -43,6 +43,12 @@ extern "C" {
 #define DZ_SPLIT_RULE 1
 #define DZ_SPLIT_TRIAL (-1)
 
+/* The value of delta_axis for a chunk with no difference axis (SPEC.md section 2). */
+#define DZ_NO_DELTA_AXIS 255
+
+/* The value of dz_encode_options.haar_axes for every axis but the difference axis. */
+#define DZ_HAAR_AXES_DEFAULT 0
+
 /*
  * Status codes. The codes -1 to -11 are the conditions of SPEC.md section 7,
  * in order: a chunk that must be rejected gives the code of the first
@@ -75,9 +81,12 @@ const char *dz_status_string(int status);
 typedef struct dz_info {
     uint8_t dtype;
     uint8_t ndim;
+    uint8_t delta_axis;  /* the difference axis, or DZ_NO_DELTA_AXIS */
+    uint32_t haar_axes;  /* the axes of the Haar transform: bit i is axis i */
     uint32_t block_rows;
     uint32_t group_columns;
     uint64_t shape[DZ_MAX_NDIM];
+    uint64_t rows;         /* N, the number of rows: the length of delta_axis, or 1 with DZ_NO_DELTA_AXIS */
     uint64_t columns;      /* C, the number of elements of a row */
     uint64_t tiles;        /* T, the number of tiles */
     uint64_t decoded_size; /* the size of the decoded chunk in bytes */
@@ -113,13 +122,17 @@ int dz_decode(dz_context *context, const void *chunk, size_t chunk_size,
 
 /*
  * Decodes rows first_row to first_row + row_count - 1 of a chunk into values,
- * of row_count * columns elements. Only the tiles that hold those rows are
- * decoded, and only their zstd frames are checked (SPEC.md section 7).
+ * of row_count * columns elements. Row r holds the elements with index r along
+ * the difference axis, and the values are written in C order, as an array of the
+ * chunk's shape with row_count elements along that axis. Only the tiles that
+ * hold those rows are decoded, and only their zstd frames are checked (SPEC.md
+ * section 7).
  *
  * Here and in dz_decode, the workspace holds the planes of a whole tile,
  * whatever row_count is, and the context keeps it until dz_context_free. A
  * chunk of less than 100 bytes can declare a tile of 2^27 elements of 8 bytes, whose
- * planes take 1 GiB, so a binding that decodes untrusted chunks checks the
+ * planes take 1 GiB, and as much again for its values if the difference axis is
+ * not the first of more than one element, so a binding that decodes untrusted chunks checks the
  * shape with dz_inspect first (SPEC.md section 9).
  */
 int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size,
@@ -137,9 +150,11 @@ typedef struct dz_encode_options {
     int zstd_level;      /* passed to libzstd; 0 is libzstd's default level */
     int zstd_checksum;   /* nonzero to write the content checksum of each frame */
     int split;           /* DZ_SPLIT_NONE, DZ_SPLIT_RULE or DZ_SPLIT_TRIAL */
+    uint8_t delta_axis;  /* the difference axis, or DZ_NO_DELTA_AXIS */
+    uint32_t haar_axes;  /* bit i is axis i, or DZ_HAAR_AXES_DEFAULT for every axis but delta_axis */
 } dz_encode_options;
 
-/* Options as SPEC.md section 8 recommends: B by its rule, the trials of the mode and the split, zstd level 1, no checksum. */
+/* Options as SPEC.md section 8 recommends: B by its rule, the trials of the mode and the split, zstd level 1, no checksum, and differences along axis 0. */
 dz_encode_options dz_default_options(void);
 
 /*
@@ -147,20 +162,21 @@ dz_encode_options dz_default_options(void);
  * example, a row of more than 2^27 elements) or the chunk size does not fit in
  * size_t.
  */
-uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *shape);
+uint32_t dz_recommended_block_rows(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint8_t delta_axis);
 
 /*
  * The largest size of an encoded chunk, or 0 if the arguments are not valid
  * (including a block_rows whose tiles would hold more than 2^27 elements) or
  * the size does not fit in size_t. block_rows 0 means the value of section 8.
  */
-size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint32_t block_rows);
+size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape, uint8_t delta_axis,
+                             uint32_t block_rows);
 
 /*
  * Encodes the values of a chunk of the given type and shape. The encoded
  * chunk is written to chunk, and its size to *chunk_size. A chunk_capacity of
  * dz_encoded_size_bound() is always enough. options may be NULL for the
- * defaults. Returns DZ_ERROR_ARGUMENT for a type or shape that no chunk can
+ * defaults. Returns DZ_ERROR_ARGUMENT for a type, shape or axes that no chunk can
  * have (SPEC.md section 7, conditions 3, 5 and 6), and DZ_ERROR_SIZE_LIMIT for
  * a chunk whose sizes do not fit in size_t.
  */

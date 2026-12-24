@@ -145,7 +145,8 @@ class Writer:
         (self.root / "valid" / f"{name}.dzig").write_bytes(chunk)
         entry = {"name": name, "description": description, "chunk": f"valid/{name}.dzig"}
         if rule is None:
-            np.save(self.root / "valid" / f"{name}.npy", array.astype(array.dtype.newbyteorder("<")))
+            # In C order, because np.save writes the transpose of an array in C order in Fortran order.
+            np.save(self.root / "valid" / f"{name}.npy", np.ascontiguousarray(array.astype(array.dtype.newbyteorder("<"))))
             entry["array"] = f"valid/{name}.npy"
         else:
             entry["array"] = rule
@@ -195,10 +196,13 @@ def patch(chunk, offset, fmt, value):
     return bytes(chunk)
 
 
-def header_only(dtype_code, shape, block_rows, group_columns, *, magic=ref.MAGIC, version=(0, 1), flags=0, reserved=0, ndim=None):
-    ndim = len(shape) if ndim is None else ndim
-    chunk = magic + bytes([version[0], version[1], dtype_code, ndim])
-    chunk += struct.pack("<4I", flags, block_rows, group_columns, reserved)
+def header_only(dtype_code, shape, block_rows, group_columns, *, delta_axis=0, haar_axes=None):
+    """A header of the given fields. haar_axes is the bit mask, by default every axis but delta_axis."""
+    ndim = len(shape)
+    if haar_axes is None:
+        haar_axes = sum(1 << axis for axis in range(min(ndim, 32)) if axis != delta_axis)
+    chunk = ref.MAGIC + bytes([ref.VERSION_MAJOR, ref.VERSION_MINOR, dtype_code, ndim, delta_axis, 0, 0, 0])
+    chunk += struct.pack("<3I", block_rows, group_columns, haar_axes)
     return chunk + struct.pack(f"<{len(shape)}Q", *shape)
 
 
@@ -229,7 +233,7 @@ def valid_files(w, rng):
     for mode in ref.MODES:
         w.add_valid(f"int16_1d_mode{mode}", f"a 1-dimensional chunk, mode {mode}", array, encode(array, block_rows=300, mode=mode))
     array = recording(rng, (120, 4, 6), "int16")
-    w.add_valid("int16_3d_mode1", "a 3-dimensional chunk of shape (120, 4, 6), mode 1, so a row has 24 columns", array, encode(array, block_rows=50, mode=1))
+    w.add_valid("int16_3d_mode1", "a 3-dimensional chunk of shape (120, 4, 6), mode 1, so a row has 24 columns and two Haar axes", array, encode(array, block_rows=50, mode=1))
 
     array = recording(rng, (50, 8), "int16")
     w.add_valid("block_rows_above_n0", "B = 1000, greater than n0 = 50", array, encode(array, block_rows=1000, mode=1))
@@ -294,6 +298,64 @@ def valid_files(w, rng):
     many = (np.arange(6 * 3, dtype=np.int16) * 37 % 101 - 50).reshape((6,) + (1,) * 30 + (3,))
     w.add_valid("ndim_32", "a chunk of 32 dimensions, the most that section 6.1 allows, of shape (6, 1, ..., 1, 3)", many, encode(many, block_rows=4, mode=1))
     split_files(w, np.random.default_rng(SEED + 1))
+    axes_files(w, np.random.default_rng(SEED + 2))
+
+
+def axes_files(w, rng):
+    """Valid files of the difference axis and the Haar axes (sections 2 and 5.1), from a generator of their own."""
+
+    def add(name, description, array, **options):
+        w.add_valid(f"axes_{name}", description, array, encode(array, **options))
+
+    ephys = recording(rng, (300, 13), "int16")
+    for mode in ref.MODES:
+        chunk = encode(ephys, block_rows=100, mode=mode)
+        transposed = encode(ephys.T, block_rows=100, mode=mode, delta_axis=1)
+        size = ref.parse_header(chunk).size
+        assert chunk[size:] == transposed[size:], "the directory or the payload depends on the order of the axes"
+        w.add_valid(f"axes_channels_time_mode{mode}", f"shape (13, 300), (channels, time), delta_axis 1, haar_axes [0], mode {mode}", ephys.T, transposed)
+
+    # The arrays of the next files are recordings whose time axis is moved to its place in the chunk.
+    def field(shape, delta_axis, dtype="int16"):
+        others = tuple(n for axis, n in enumerate(shape) if axis != delta_axis)
+        return np.moveaxis(recording(rng, (shape[delta_axis],) + others, dtype), 0, delta_axis)
+
+    array = field((7, 10, 90), 2)
+    for mode in ref.MODES:
+        add(f"latitude_longitude_time_mode{mode}", f"shape (7, 10, 90), delta_axis 2, haar_axes [0, 1], mode {mode}", array, block_rows=40, mode=mode, delta_axis=2)
+    array = field((60, 5, 9), 0)
+    add("time_y_x", "shape (60, 5, 9), delta_axis 0, haar_axes [1, 2], whose lengths take 3 and 4 levels", array, block_rows=25, mode=1)
+    add("haar_y", "shape (60, 5, 9), delta_axis 0, haar_axes [1] only", array, block_rows=25, mode=1, haar_axes=[1])
+    add("haar_x", "shape (60, 5, 9), delta_axis 0, haar_axes [2] only", array, block_rows=25, mode=1, haar_axes=[2])
+    add("haar_none", "shape (60, 5, 9), delta_axis 0 and no Haar axis, so mode 1 changes no value", array, block_rows=25, mode=1, haar_axes=[])
+    array = field((6, 40, 11), 1)
+    add("delta_middle", "shape (6, 40, 11), delta_axis 1, haar_axes [0, 2], tiles in modes 1 and 0", array, block_rows=20, mode=[1, 0], delta_axis=1)
+    array = field((30, 3, 6, 5), 0)
+    add("time_z_y_x", "shape (30, 3, 6, 5), delta_axis 0, haar_axes [1, 2, 3]", array, block_rows=16, mode=1)
+    add("haar_z_x", "shape (30, 3, 6, 5), delta_axis 0, haar_axes [1, 3], so axis 2 lies between two Haar axes", array, block_rows=16, mode=1, haar_axes=[1, 3])
+    array = field((20, 2, 3, 2, 3), 0)
+    add("haar_middle_pair", "shape (20, 2, 3, 2, 3), delta_axis 0, haar_axes [2, 3], with an axis before and after them", array, block_rows=20, mode=1, haar_axes=[2, 3])
+    array = field((5, 1, 8), 1)
+    add("one_row", "shape (5, 1, 8), delta_axis 1, so the chunk has one row", array, block_rows=1, mode=1, delta_axis=1)
+    array = field((9, 1, 1), 0)
+    add("one_column", "shape (9, 1, 1), whose Haar axes have one element each", array, block_rows=4, mode=1)
+
+    image = np.cumsum(recording(rng, (21, 34), "int16", step=8), axis=1, dtype=np.int16)
+    for mode in ref.MODES:
+        add(f"no_delta_image_mode{mode}", f"an image of shape (21, 34) with no difference axis, haar_axes [0, 1], mode {mode}", image, mode=mode, delta_axis=None)
+    add("no_delta_block_rows_5", "an image of shape (21, 34) with no difference axis and B = 5, so its one tile holds its one row", image, block_rows=5, mode=1, delta_axis=None)
+    add("no_delta_1d", "a 1-dimensional chunk of 77 values with no difference axis, haar_axes [0]", ephys[:77, 0], mode=1, delta_axis=None)
+    add("no_delta_movie", "shape (6, 12, 7) with no difference axis, haar_axes [1, 2]", field((6, 12, 7), 0), mode=1, delta_axis=None, haar_axes=[1, 2])
+
+    for dtype in DTYPES:
+        array = extremes(rng, (6, 7, 25), dtype)
+        add(f"{dtype}_extremes", f"{dtype}, shape (6, 7, 25), delta_axis 2, haar_axes [0, 1], mostly the extreme values of the type", array, block_rows=10, mode=1, delta_axis=2)
+    array = field((3,) + (1,) * 29 + (2, 8), 31)
+    add("ndim_32_delta_31", "a chunk of 32 dimensions, of shape (3, 1, ..., 1, 2, 8), delta_axis 31", array, block_rows=8, mode=1, delta_axis=31)
+    array = field((8, 3) + (1,) * 29 + (4,), 0)
+    add("ndim_32_haar_31", "a chunk of 32 dimensions, of shape (8, 3, 1, ..., 1, 4), delta_axis 0 and haar_axes [31]", array, block_rows=8, mode=1, haar_axes=[31])
+    array = field((12, 16, 200), 2)
+    w.add_valid("axes_recommended_settings", "shape (12, 16, 200), delta_axis 2, B, the mode and the split chosen as section 8 recommends", array, ref.encode(array, delta_axis=2))
 
 
 def split_files(w, rng):
@@ -357,9 +419,15 @@ def invalid_files(w, rng):
     # Condition 3.
     for code in (0x04, 0x08, 0x20, 0x80, 0x14):
         w.add_invalid(f"dtype_0x{code:02x}", 3, f"dtype 0x{code:02x}", base[:6] + bytes([code]) + base[7:])
-    w.add_invalid("flags_set", 3, "bit 0 of flags is set", patch(base, 8, "<I", 1))
-    w.add_invalid("flags_high_bit", 3, "bit 31 of flags is set", patch(base, 8, "<I", 2**31))
-    w.add_invalid("reserved_set", 3, "the reserved field is 1", patch(base, 20, "<I", 1))
+    w.add_invalid("reserved_set", 3, "byte 9, the first of the reserved field, is 1", patch(base, 9, "<B", 1))
+    w.add_invalid("reserved_high_bit", 3, "bit 7 of byte 11, the last of the reserved field, is set", patch(base, 11, "<B", 0x80))
+    w.add_invalid("delta_axis_ndim", 3, "delta_axis is 2 with ndim 2, and haar_axes is [1]", patch(base, 8, "<B", 2))
+    w.add_invalid("delta_axis_254", 3, "delta_axis is 254", patch(base, 8, "<B", 254))
+    w.add_invalid("haar_axes_ndim", 3, "haar_axes has bits 1 and 2 with ndim 2", patch(base, 20, "<I", 0b110))
+    w.add_invalid("haar_axes_bit_31", 3, "haar_axes has bits 1 and 31 with ndim 2", patch(base, 20, "<I", 2**31 + 0b10))
+    w.add_invalid("haar_axes_delta_axis", 3, "haar_axes has bits 0 and 1, and delta_axis is 0", patch(base, 20, "<I", 0b11))
+    w.add_invalid("haar_axes_delta_axis_1", 3, "delta_axis is 1, and haar_axes is [1]", patch(base, 8, "<B", 1))
+    w.add_invalid("haar_axes_ndim_no_delta", 3, "delta_axis is 255, and haar_axes has bit 2 with ndim 2", patch(patch(base, 8, "<B", 255), 20, "<I", 0b110))
     w.add_invalid("ndim_0", 3, "ndim is 0", base[:7] + bytes([0]) + base[8:])
     w.add_invalid("ndim_33", 3, "ndim is 33, with a directory of one tile", header_only(0x11, (10,) + (1,) * 32, 10, 1) + zero_directory(2, 1))
     w.add_invalid("block_rows_0", 3, "B is 0", patch(base, 12, "<I", 0))
@@ -383,7 +451,13 @@ def invalid_files(w, rng):
     w.add_invalid("tile_2_27_plus_2_columns", 6, "shape (2, 2^26 + 1) and B = 2, a tile of 2^27 + 2 elements, with a directory of one tile", header_only(0x00, (2, 2**26 + 1), 2, 2**26 + 1) + zero_directory(1, 1))
     w.add_invalid("row_above_2_27", 6, "a row of 2^27 + 1 elements, with a directory of one tile", header_only(0x00, (1, 2**27 + 1), 1, 2**27 + 1) + zero_directory(1, 1))
 
+    w.add_invalid("group_columns_of_axis_0", 6, "shape (4, 6, 50), delta_axis 2 and G = 300, the number of columns with delta_axis 0, where C = 24, with a directory of one tile", header_only(0x00, (4, 6, 50), 50, 300, delta_axis=2) + zero_directory(1, 1))
+    w.add_invalid("no_delta_group_columns", 6, "shape (300, 16), delta_axis 255 and G = 16, where C = 4800, with a directory of one tile", header_only(0x00, (300, 16), 300, 16, delta_axis=255) + zero_directory(1, 1))
+    w.add_invalid("no_delta_above_2_27", 6, "shape (2, 2^26 + 1) and delta_axis 255, a row of 2^27 + 2 elements, with a directory of one tile", header_only(0x00, (2, 2**26 + 1), 1, 2**27 + 2, delta_axis=255) + zero_directory(1, 1))
+    w.add_invalid("delta_axis_1_tile_above_2_27", 6, "shape (2^26 + 1, 2), delta_axis 1 and B = 2, a tile of 2^27 + 2 elements, with a directory of one tile", header_only(0x00, (2**26 + 1, 2), 2, 2**26 + 1, delta_axis=1) + zero_directory(1, 1))
+
     # Condition 7.
+    w.add_invalid("directory_tiles_of_axis_0", 7, "shape (2, 6), delta_axis 1 and B = 1, so 6 tiles, with a directory of 2 tiles, the number with delta_axis 0", header_only(0x00, (2, 6), 1, 2, delta_axis=1) + zero_directory(1, 2))
     w.add_invalid("directory_truncated", 7, "a chunk cut in the middle of its directory", base[: header.size + entry_size + 3])
     w.add_invalid("directory_missing", 7, "a chunk that ends after its header", base[: header.size])
     w.add_invalid("directory_size_2_64", 7, "uint8 of shape (2^61,) with B = 1, whose directory takes 6 x 2^61 bytes", header_only(0x00, (2**61,), 1, 1))

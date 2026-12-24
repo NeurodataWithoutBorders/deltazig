@@ -54,9 +54,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         abort();
     }
     uint64_t h = hash_bytes(data, size);
-    uint64_t first = h % info.shape[0];
-    uint64_t count = (h >> 32) % (info.shape[0] - first + 1);
-    size_t row_bytes = (size_t)(info.decoded_size / info.shape[0]);
+    uint64_t first = h % info.rows;
+    uint64_t count = (h >> 32) % (info.rows - first + 1);
+    size_t row_bytes = (size_t)(info.decoded_size / info.rows);
     size_t rows_size = (size_t)count * row_bytes;
     uint8_t *rows = malloc(rows_size > 0 ? rows_size : 1);
     if (rows == NULL) {
@@ -68,8 +68,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (part != DZ_OK && (part != DZ_ERROR_ZSTD_PLANE || whole == DZ_OK)) {
         abort();
     }
-    if (whole == DZ_OK && memcmp(rows, values + (size_t)first * row_bytes, rows_size) != 0) {
-        abort();
+    /* Each index along the axes before the difference axis has a run of the rows' values. */
+    size_t runs = 1;
+    for (unsigned d = 0; info.delta_axis != DZ_NO_DELTA_AXIS && d < info.delta_axis; d++) {
+        runs *= (size_t)info.shape[d];
+    }
+    size_t run_row = row_bytes / runs;
+    size_t run_bytes = (size_t)count * run_row;
+    for (size_t o = 0; whole == DZ_OK && o < runs; o++) {
+        const uint8_t *run = values + (o * (size_t)info.rows + (size_t)first) * run_row;
+        if (memcmp(rows + o * run_bytes, run, run_bytes) != 0) {
+            abort();
+        }
     }
     free(rows);
     free(values);

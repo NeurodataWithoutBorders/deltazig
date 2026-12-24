@@ -1,5 +1,6 @@
 """Tests of the reference decoder against the test files and against SPEC.md."""
 
+import itertools
 import json
 import math
 import pathlib
@@ -74,6 +75,37 @@ def scalar_haar_row(a, w):
     return a
 
 
+def scalar_haar(a, shape, axes, w):
+    """Section 5.1 on one row, a dictionary from the index along each axis of the row to the value."""
+    a = dict(a)
+    mask = (1 << w) - 1
+    active = list(shape)
+    while any(active[axis] >= 2 for axis in axes):
+        for axis in sorted(axes):
+            n = active[axis]
+            if n < 2:
+                continue
+            m = n // 2
+            others = [range(k) if other != axis else [0] for other, k in enumerate(active)]
+            new = dict(a)
+            for line in itertools.product(*others):
+
+                def at(position):
+                    return line[:axis] + (position,) + line[axis + 1 :]
+
+                for j in range(m):
+                    e, o = a[at(2 * j)], a[at(2 * j + 1)]
+                    h = (o - e) & mask
+                    new[at(j)] = (e + asr(h, 1, w)) & mask
+                    new[at(n - m + j)] = h
+                if n % 2:
+                    new[at(m)] = a[at(n - 1)]
+            a = new
+        for axis in axes:
+            active[axis] = (active[axis] + 1) // 2
+    return a
+
+
 def scalar_transform(x, mode, w):
     mask = (1 << w) - 1
     rows, columns = len(x), len(x[0])
@@ -99,6 +131,56 @@ def test_transform_matches_scalar_statement(dtype, columns, mode):
     assert np.array_equal(ref.inverse_transform_tile(vectorized, mode), unsigned)
 
 
+@pytest.mark.parametrize("dtype", ["int8", "uint16", "int64"])
+@pytest.mark.parametrize("shape", [(5,), (2, 3), (4, 4), (7, 1), (1, 6), (5, 9), (3, 2, 5), (2, 1, 7), (2, 3, 2, 3)])
+def test_haar_along_axes_matches_scalar_statement(dtype, shape):
+    rng = np.random.default_rng(sum(shape))
+    x = generate_conformance.extremes(rng, (2,) + shape, dtype)
+    w = 8 * x.dtype.itemsize
+    x = x.view(ref.unsigned_of_width(x.dtype.itemsize))
+    for count in range(len(shape) + 1):
+        for axes in itertools.combinations(range(len(shape)), count):
+            y = x.copy()
+            ref.haar_forward(y, axes)
+            for r in range(len(x)):
+                scalar = scalar_haar({i: int(x[r][i]) for i in np.ndindex(shape)}, shape, axes, w)
+                assert {i: int(y[r][i]) for i in np.ndindex(shape)} == scalar, axes
+            ref.haar_inverse(y, axes)
+            assert np.array_equal(y, x), axes
+
+
+def test_haar_of_a_plane():
+    """The example of section 5.1: a 2 x 3 row with both axes transformed."""
+    a = np.array([[[10, 12, 7], [14, 20, 9]]], dtype=np.uint16)
+    ref.haar_forward(a, (0, 1))
+    assert a.view(np.int16).tolist() == [[[11, -6, 4], [6, 2, 4]]]
+
+
+@pytest.mark.parametrize("delta_axis", [0, 1, 2, None])
+def test_axes_move_the_rows_only(delta_axis):
+    """A chunk holds the bytes of the chunk whose difference axis is first, or is an added axis of one element."""
+    array = generate_conformance.recording(np.random.default_rng(1), (20, 6, 9), "int16")
+    first = array[np.newaxis] if delta_axis is None else np.moveaxis(array, delta_axis, 0)
+    chunk = ref.encode(array, delta_axis=delta_axis)
+    expected = ref.encode(first)
+    header, first_header = ref.parse_header(chunk), ref.parse_header(expected)
+    assert chunk[header.size :] == expected[first_header.size :]
+    assert (header.block_rows, header.columns) == (first_header.block_rows, first_header.columns)
+    assert np.array_equal(ref.decode(chunk), array)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [dict(delta_axis=2), dict(delta_axis=-1), dict(delta_axis=255), dict(haar_axes=[0]), dict(haar_axes=[2]),
+     dict(delta_axis=1, haar_axes=[0, 1]), dict(delta_axis=None, haar_axes=[2])],
+    ids=str,
+)
+def test_encode_rejects_axes(options):
+    """Axes that condition 3 rejects are not written."""
+    with pytest.raises(ValueError, match="axes|axis"):
+        ref.encode(np.zeros((3, 2), dtype="<i2"), **options)
+
+
 def test_recommended_block_rows():
     """The examples given in section 8."""
     assert ref.recommended_block_rows((100_000, 384), 2) == 2000
@@ -109,6 +191,8 @@ def test_recommended_block_rows():
     assert ref.recommended_block_rows((1000, 512, 512), 2) == 63
     assert ref.recommended_block_rows((64 * 4, 512, 512), 2) == 64
     assert ref.recommended_block_rows((50, 384), 2) == 50
+    assert ref.recommended_block_rows((384, 100_000), 2, delta_axis=1) == 2000
+    assert ref.recommended_block_rows((720, 1440), 2, delta_axis=None) == 1
 
 
 def test_recommended_block_rows_of_long_chunks():
