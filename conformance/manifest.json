@@ -1115,6 +1115,12 @@
    "description": "shape (12, 16, 200), delta_axis 2, B, the mode and the split chosen as section 8 recommends",
    "chunk": "valid/axes_recommended_settings.dzig",
    "array": "valid/axes_recommended_settings.npy"
+  },
+  {
+   "name": "axes_delta_middle_tile_40_rows",
+   "description": "shape (5, 40, 7), delta_axis 1 and B = 40, so one tile of 40 rows, each of 5 runs of 7 values",
+   "chunk": "valid/axes_delta_middle_tile_40_rows.dzig",
+   "array": "valid/axes_delta_middle_tile_40_rows.npy"
   }
  ],
  "invalid": [
@@ -1375,6 +1381,12 @@
    "condition": 6,
    "description": "shape (2^26 + 1, 2), delta_axis 1 and B = 2, a tile of 2^27 + 2 elements, with a directory of one tile",
    "chunk": "invalid/delta_axis_1_tile_above_2_27.dzig"
+  },
+  {
+   "name": "delta_axis_1_rows_above_axis_0",
+   "condition": 6,
+   "description": "shape (1, 4, 2^26), delta_axis 1 and B = 4, a tile of 4 rows of 2^26 elements, more rows than the length of axis 0, with a directory of one tile",
+   "chunk": "invalid/delta_axis_1_rows_above_axis_0.dzig"
   },
   {
    "name": "directory_tiles_of_axis_0",

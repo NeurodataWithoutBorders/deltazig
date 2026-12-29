@@ -284,6 +284,16 @@ def test_axes_match_reference(context, dtype, shape):
                 assert status == 0 and np.array_equal(decoded, array), options
 
 
+@pytest.mark.parametrize("delta_axis", [0, 31, None])
+def test_32_dimensions_match_reference(context, delta_axis):
+    """At 32 dimensions, the C encoder writes the header and the transform of the reference encoder, with the default Haar axes."""
+    shape = (3, 2) + (1,) * 29 + (8,)
+    array = generate_conformance.extremes(np.random.default_rng(32), shape, "int16")
+    for mode in ref.MODES:
+        chunk = c_encode(context, array, 2, mode, split=0, delta_axis=delta_axis)
+        assert chunk == ref.encode(array, block_rows=2, mode=mode, split=0, delta_axis=delta_axis)
+
+
 @pytest.mark.parametrize("delta_axis, haar_axes", [(0, None), (1, None), (2, None), (None, None), (0, (2,)), (None, (1, 2))])
 def test_trials_with_axes_follow_section_8(context, delta_axis, haar_axes):
     """The trials of the mode and the split choose as the reference encoder does, with the given axes."""
