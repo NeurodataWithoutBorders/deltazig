@@ -129,11 +129,13 @@ int dz_decode(dz_context *context, const void *chunk, size_t chunk_size,
  * section 7).
  *
  * Here and in dz_decode, the workspace holds the planes of a whole tile,
- * whatever row_count is, and the context keeps it until dz_context_free. A
- * chunk of less than 100 bytes can declare a tile of 2^27 elements of 8 bytes, whose
- * planes take 1 GiB, and as much again for its values if the difference axis is
- * not the first of more than one element, so a binding that decodes untrusted chunks checks the
- * shape with dz_inspect first (SPEC.md section 9).
+ * whatever row_count is, about four rows of values for the inverse transform
+ * and the sums of differences, and the values of a tile if the difference axis
+ * is not the first of more than one element. The context keeps it until
+ * dz_context_free. A chunk of less than 100 bytes can declare a tile and a row
+ * of 2^27 elements of 8 bytes, for which the workspace takes 5 to 6 GiB, so a
+ * binding that decodes untrusted chunks checks the shape with dz_inspect first
+ * (SPEC.md section 9).
  */
 int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size,
                    uint64_t first_row, uint64_t row_count,
