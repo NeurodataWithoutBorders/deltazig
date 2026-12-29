@@ -648,12 +648,12 @@ def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial",
     of each tile, each a split or "rule". code_plane maps the bytes of a plane
     to a (coding, data) pair, by default as in section 8. delta_axis is the
     difference axis, or None for no difference. haar_axes are the axes of the
-    transform of mode 1, by default every axis but delta_axis. An empty
-    haar_axes gives the chunk of mode 0, whatever mode is (section 9).
+    transform of mode 1, by default every axis but delta_axis. If haar_axes is
+    given and empty, the chunk is that of mode 0, whichever valid mode is given
+    (section 9).
     """
     array = np.asarray(array)
-    if haar_axes is not None and len(haar_axes) == 0:
-        mode, haar_axes = 0, None
+    given_no_haar_axis = haar_axes is not None and len(haar_axes) == 0
     if array.ndim < 1 or array.ndim > MAX_NDIM:
         raise ValueError(f"a chunk has 1 to {MAX_NDIM} dimensions, not {array.ndim}")
     if 0 in array.shape:
@@ -661,7 +661,7 @@ def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial",
     dtype_code = code_from_dtype(array.dtype)
     nbytes = array.dtype.itemsize
     little_endian = array.astype(array.dtype.newbyteorder("<"), copy=False)
-    haar_axes = check_axes(array.ndim, delta_axis, haar_axes)
+    haar_axes = check_axes(array.ndim, delta_axis, None if given_no_haar_axis else haar_axes)
     row = row_shape(array.shape, delta_axis)
     axes = row_haar_axes(array.ndim, delta_axis, haar_axes)
     rows = rows_of_chunk(np.ascontiguousarray(little_endian).view(unsigned_of_width(nbytes)), delta_axis)
@@ -683,6 +683,8 @@ def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial",
         modes = [0 if lengths[0] <= lengths[1] else 1] * len(tiles)
     else:
         modes = per_tile(mode, MODES, len(tiles), "mode")
+    if given_no_haar_axis:
+        modes = [0] * len(tiles)
     if split == "trial":
         lengths = [len(encode_tile(tiles[0], modes[0], c, recommended_plane_coding, row, axes)[1]) for c in ("rule", 0)]
         splits = ["rule" if lengths[0] <= lengths[1] else 0] * len(tiles)

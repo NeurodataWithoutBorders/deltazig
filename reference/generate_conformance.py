@@ -301,12 +301,13 @@ def valid_files(w, rng):
     axes_files(w, np.random.default_rng(SEED + 2))
 
 
-def mode_1_without_haar_axes(array, **options):
-    """A chunk in mode 1 with no Haar axis, which section 7 allows and the reference encoder does not write.
+def mode_1_without_haar_axes(array, block_rows):
+    """A chunk in mode 1 with delta_axis 0 and no Haar axis, which section 7 allows.
 
     Mode 1 then changes no value, so this is the chunk of mode 0 with another haar_axes field and other transform bytes.
+    The reference encoder writes such a chunk only for an array of one dimension.
     """
-    chunk = bytearray(encode(array, mode=0, **options))
+    chunk = bytearray(encode(array, block_rows=block_rows, mode=0))
     header = ref.parse_header(bytes(chunk))
     chunk[20:24] = bytes(4)
     entry_size = 1 + 5 * array.dtype.itemsize
