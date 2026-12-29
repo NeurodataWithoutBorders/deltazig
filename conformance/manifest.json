@@ -1121,6 +1121,12 @@
    "description": "shape (5, 40, 7), delta_axis 1 and B = 40, so one tile of 40 rows, each of 5 runs of 7 values",
    "chunk": "valid/axes_delta_middle_tile_40_rows.dzig",
    "array": "valid/axes_delta_middle_tile_40_rows.npy"
+  },
+  {
+   "name": "axes_ndim_32_no_delta",
+   "description": "a chunk of 32 dimensions, of shape (3, 2, 1, ..., 1, 8), with no difference axis and every axis a Haar axis",
+   "chunk": "valid/axes_ndim_32_no_delta.dzig",
+   "array": "valid/axes_ndim_32_no_delta.npy"
   }
  ],
  "invalid": [

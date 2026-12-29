@@ -238,7 +238,7 @@ The directory `conformance/` holds the test files of this document, listed in `c
 
 - every element type, each mode, and the extreme values of each type;
 - each split from 1 to 7 with each element type, tiles whose number of values is not a multiple of 8, a split with stored and zero planes, high parts whose discarded high bits are set, and low bits whose unused bits are set;
-- each position of the difference axis in chunks of 2 and 3 dimensions, the first and the last axis of 32 as the difference axis, no difference axis, one, two and three Haar axes, none, Haar axes with another axis between, before or after them, and difference and Haar axes numbered 31;
+- each position of the difference axis in chunks of 2 and 3 dimensions, no difference axis (also in a chunk of 32 dimensions), one, two and three Haar axes, none, Haar axes with another axis between, before or after them, and difference and Haar axes numbered 31;
 - one column, a row of 1 to 33 columns, 383, 384 and 385 columns, and a 1-dimensional, a 3-dimensional and a 32-dimensional chunk;
 - a last row block shorter than B, B greater than N, and a tile of exactly 2^27 elements;
 - each condition of the zstd plane coding (section 6.3): two frames, a skippable frame, trailing bytes, a frame of a version before RFC 8878, no declared content size, a nonzero Dictionary_ID, and a window above 2^27 bytes;

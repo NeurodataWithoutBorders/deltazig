@@ -358,6 +358,8 @@ def axes_files(w, rng):
     w.add_valid("axes_recommended_settings", "shape (12, 16, 200), delta_axis 2, B, the mode and the split chosen as section 8 recommends", array, ref.encode(array, delta_axis=2))
     array = field((5, 40, 7), 1)
     add("delta_middle_tile_40_rows", "shape (5, 40, 7), delta_axis 1 and B = 40, so one tile of 40 rows, each of 5 runs of 7 values", array, block_rows=40, mode=1, delta_axis=1)
+    array = field((3, 2) + (1,) * 29 + (8,), 0)
+    add("ndim_32_no_delta", "a chunk of 32 dimensions, of shape (3, 2, 1, ..., 1, 8), with no difference axis and every axis a Haar axis", array, mode=1, delta_axis=None)
 
 
 def split_files(w, rng):

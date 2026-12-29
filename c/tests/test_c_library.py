@@ -138,7 +138,7 @@ def test_decode_rows(context, entry):
     expected = np.load(CONFORMANCE / entry["array"])
     delta_axis = ref.parse_header(chunk).delta_axis
     if delta_axis is None:
-        expected = expected[np.newaxis]  # the one row
+        expected = expected.reshape(1, -1)  # the one row
         delta_axis = 0
     n0 = expected.shape[delta_axis]
     rng = np.random.default_rng(len(chunk))
