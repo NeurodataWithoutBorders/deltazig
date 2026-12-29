@@ -292,6 +292,7 @@ def test_32_dimensions_match_reference(context, delta_axis):
     for mode in ref.MODES:
         chunk = c_encode(context, array, 2, mode, split=0, delta_axis=delta_axis)
         assert chunk == ref.encode(array, block_rows=2, mode=mode, split=0, delta_axis=delta_axis)
+        assert np.array_equal(ref.decode(chunk), array)
 
 
 @pytest.mark.parametrize("delta_axis, haar_axes", [(0, None), (1, None), (2, None), (None, None), (0, (2,)), (None, (1, 2))])
