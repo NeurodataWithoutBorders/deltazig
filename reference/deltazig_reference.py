@@ -108,14 +108,16 @@ def row_shape(shape, delta_axis):
 
 def rows_of_chunk(array, delta_axis):
     """The rows of a chunk, as an array of shape (N, C)."""
-    first = array[np.newaxis] if delta_axis is None else np.moveaxis(array, delta_axis, 0)
-    return np.ascontiguousarray(first).reshape(first.shape[0], -1)
+    first = array if delta_axis is None else np.moveaxis(array, delta_axis, 0)
+    return np.ascontiguousarray(first).reshape(row_count(array.shape, delta_axis), -1)
 
 
 def chunk_of_rows(rows, shape, delta_axis):
     """The inverse of rows_of_chunk."""
+    if delta_axis is None:
+        return np.ascontiguousarray(rows.reshape(shape))
     first = rows.reshape((row_count(shape, delta_axis),) + row_shape(shape, delta_axis))
-    return np.ascontiguousarray(first[0] if delta_axis is None else np.moveaxis(first, 0, delta_axis))
+    return np.ascontiguousarray(np.moveaxis(first, 0, delta_axis))
 
 
 def row_haar_axes(ndim, delta_axis, haar_axes):
@@ -208,6 +210,17 @@ def unzigzag(z):
     return (z >> 1) ^ (-(z & one))
 
 
+def without_unit_axes(shape, axes):
+    """The shape of a row without its axes of length 1, and its Haar axes renumbered to match.
+
+    Section 5.1 takes no step along an axis of length 1, so the transform is the same without them. A tile has at most
+    2^27 values, so at most 27 axes remain, and a tile viewed with its rows as the first axis stays within the 32
+    dimensions that NumPy allows before version 2.
+    """
+    kept = [axis for axis, n in enumerate(shape) if n > 1]
+    return tuple(shape[axis] for axis in kept), tuple(i for i, axis in enumerate(kept) if axis in axes)
+
+
 def transform_tile(x, mode, shape=None, axes=(0,)):
     """Section 5, steps 1 to 3, on a tile x of w-bit unsigned values of shape (R, Ct).
 
@@ -216,7 +229,8 @@ def transform_tile(x, mode, shape=None, axes=(0,)):
     d = x.copy()
     d[1:] = x[1:] - x[:-1]
     if mode == 1:
-        haar_forward(d.reshape(x.shape[:1] + (shape or x.shape[1:])), axes)  # a view of d
+        row_shape, row_axes = without_unit_axes(shape or x.shape[1:], axes)
+        haar_forward(d.reshape(x.shape[:1] + row_shape), row_axes)  # a view of d
     return zigzag(d)
 
 
@@ -224,7 +238,8 @@ def inverse_transform_tile(z, mode, shape=None, axes=(0,)):
     """The inverse of section 5, steps 1 to 3, which returns the tile x."""
     y = unzigzag(z)
     if mode == 1:
-        haar_inverse(y.reshape(z.shape[:1] + (shape or z.shape[1:])), axes)  # a view of y
+        row_shape, row_axes = without_unit_axes(shape or z.shape[1:], axes)
+        haar_inverse(y.reshape(z.shape[:1] + row_shape), row_axes)  # a view of y
     return np.cumsum(y, axis=0, dtype=y.dtype)
 
 

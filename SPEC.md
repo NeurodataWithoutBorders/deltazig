@@ -206,7 +206,7 @@ A binding MUST reject a decoded header whose element type or shape differs from 
 
 An encoded chunk holds its own parameters, so the same bytes serve as an HDF5 chunk and as a Zarr chunk. A tool that refers to the chunks of an HDF5 file from Zarr, such as kerchunk or VirtualiZarr, translates the HDF5 filter and its cd_values into a Zarr codec configuration, and for this format, the codec's name is enough.
 
-- **HDF5.** A filter with its own ID, registered with The HDF Group. The encoder's choices (B, the mode or the trial of section 8, the use of the split's rule or its trial, and the zstd level) are stored as cd_values when the dataset is created. The filter callback receives neither the element type nor the chunk shape, so the filter's set_local callback appends them to cd_values, and its can_apply callback refuses types other than the little-endian integers of section 3. When a chunk is decoded, the parameters of the chunk are read from its header, and only the element type and the chunk shape are read from cd_values. The proposed layout, which section 11, question 4, leaves open until version 1.0, is
+- **HDF5.** A filter with its own ID, registered with The HDF Group. The revision of the layout and the encoder's choices (B, the mode or the trial of section 8, the zstd level, the difference axis, the Haar axes, the use of the split's rule or its trial, and the content checksum) are stored as cd_values when the dataset is created. The filter callback receives neither the element type nor the chunk shape, so the filter's set_local callback appends them to cd_values, and its can_apply callback refuses types other than the little-endian integers of section 3. When a chunk is decoded, the parameters of the chunk are read from its header, and only the element type and the chunk shape are read from cd_values. The proposed layout, which section 11, question 4, leaves open until version 1.0, is
 
   | cd_values | Set by | Meaning |
   |---|---|---|
@@ -229,7 +229,7 @@ An encoded chunk holds its own parameters, so the same bytes serve as an HDF5 ch
   {"name": "deltazig", "configuration": {"block_rows": 2000, "mode": "auto", "level": 1, "delta_axis": 2, "haar_axes": [0, 1], "split": "auto", "checksum": false}}
   ```
 
-  mode is 0, 1 or "auto", the trial of section 8. delta_axis is an axis, or null for no difference axis, and is 0 if it is not given. haar_axes is a list of axes, and holds every axis other than the difference axis if it is not given. split is "none", "rule" (the rule of section 8 in every tile) or "auto" (its trial), and is "auto" if it is not given. checksum is true to write the content checksum of each zstd frame, and is false if it is not given. Zarr's transpose codec can also move the time axis to the front, but it copies the whole chunk, and it does not give a Haar transform along two axes. The codec converts an array that it receives in big-endian byte order to little-endian before it encodes it.
+  mode is 0, 1 or "auto", the trial of section 8. delta_axis is an axis, or null for no difference axis, and is 0 if it is not given. haar_axes is a list of axes, and holds every axis other than the difference axis if it is not given. split is "none", "rule" (the rule of section 8 in every tile) or "auto" (its trial), and is "auto" if it is not given. checksum is true to write the content checksum of each zstd frame, and is false if it is not given. The codec converts an array that it receives in big-endian byte order to little-endian before it encodes it.
 - **WebAssembly.** The same C library compiled with Emscripten, with libzstd, for HDF5 readers such as h5wasm and Zarr readers such as zarrita.js.
 
 ## 10. Conformance
@@ -238,7 +238,7 @@ The directory `conformance/` holds the test files of this document, listed in `c
 
 - every element type, each mode, and the extreme values of each type;
 - each split from 1 to 7 with each element type, tiles whose number of values is not a multiple of 8, a split with stored and zero planes, high parts whose discarded high bits are set, and low bits whose unused bits are set;
-- each position of the difference axis in chunks of 2 to 4 dimensions, no difference axis, one, two and three Haar axes, none, Haar axes with another axis between, before or after them, and difference and Haar axes numbered 31;
+- each position of the difference axis in chunks of 2 and 3 dimensions, no difference axis (also in a chunk of 32 dimensions), one, two and three Haar axes, none, Haar axes with another axis between, before or after them, and difference and Haar axes numbered 31;
 - one column, a row of 1 to 33 columns, 383, 384 and 385 columns, and a 1-dimensional, a 3-dimensional and a 32-dimensional chunk;
 - a last row block shorter than B, B greater than N, and a tile of exactly 2^27 elements;
 - each condition of the zstd plane coding (section 6.3): two frames, a skippable frame, trailing bytes, a frame of a version before RFC 8878, no declared content size, a nonzero Dictionary_ID, and a window above 2^27 bytes;

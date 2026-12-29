@@ -44,28 +44,29 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 ## The difference axis and the Haar axes (December 24, 2026)
 
-**Chosen.** Two parameters of the chunk, stored in its header, name the axis along which differences are taken (delta_axis, or none) and the axes of the Haar transform (haar_axes), as [proposed in issue 1](https://github.com/NeurodataWithoutBorders/deltazig/issues/1#issuecomment-7926080996). The defaults are axis 0 and every other axis. With several Haar axes, the transform is separable: each level visits every Haar axis once, and the next level acts on the low-pass part along all of them (`SPEC.md`, section 5.1). A (time, channels) chunk with the defaults has the same tile directory and payload as before. A chunk of three or more dimensions in mode 1 does not, because its row was transformed before as one sequence of C values.
+**Chosen.** Two parameters of the chunk, stored in its header, name the axis along which differences are taken (delta_axis, or none) and the axes of the Haar transform (haar_axes), as [proposed in issue 1](https://github.com/NeurodataWithoutBorders/deltazig/issues/1#issuecomment-7926080996). The defaults are axis 0 and every other axis. With several Haar axes, the transform is separable: each level visits every Haar axis once, and the next level acts on the low-pass part along all of them (`SPEC.md`, section 5.1). A chunk with the defaults whose row has at most one axis longer than 1, such as a (time, channels) chunk, has the same tile directory and payload as a chunk written before this change, and differs from it only in bytes 20 to 23. A chunk in mode 1 whose row has two or more axes longer than 1 does not, because its row was transformed before as one sequence of C values. A chunk written before this change has 0 in bytes 20 to 23, which means no Haar axis, so if it has tiles in mode 1, they are decoded to wrong values without an error.
 
-**Measurements** ([`benchmarks/measure_axes.py`](benchmarks/measure_axes.py), on one Apple M5 Max, one thread, libzstd 1.6.0). Each excerpt was encoded as one chunk by the C library, with the B, the zstd level and the trial of the split of section 8. The numbers are compression ratios. "One axis" is the transform before this change.
+**Measurements** ([`benchmarks/measure_axes.py`](benchmarks/measure_axes.py), on one Apple M5 Max, one thread, libzstd 1.6.0). Each excerpt was encoded as one chunk by the C library, with the B, the zstd level and the trial of the split of section 8. The numbers are compression ratios. "One axis" is the transform of the flattened row, as one sequence of C values, which was the transform before this change. "Last axis" is the transform along the last axis alone, and "each axis" along every axis but the difference axis. With no difference axis, "axes after 0" leaves axis 0 out of the Haar axes, and "every axis" is the default. The columns "last axis" and "every axis" were measured on an Apple M1 Pro, on which the other columns gave the same ratios.
 
-| Excerpt | Shape | mode 0 | mode 1, one axis | mode 1, each axis | no delta, mode 0 | no delta, mode 1 |
-|---|---|---|---|---|---|---|
-| two-photon, DANDI:000871 | 64 × 512 × 512 | 1.551 | 1.470 | 1.458 | 1.621 | 1.544 |
-| two-photon, DANDI:000219 | 500 × 159 × 161 | 2.991 | 2.919 | 2.937 | 3.236 | 2.948 |
-| two-photon, DANDI:000402 | 500 × 140 × 140 | 1.418 | 1.414 | 1.413 | 1.427 | 1.473 |
-| C. elegans, DANDI:001075 | 57 × 512 × 512 | 3.005 | 2.948 | 2.927 | 3.183 | 3.174 |
-| zebrafish plane, DANDI:000350 | 8 × 940 × 2048 | 3.134 | 3.162 | 3.101 | 2.839 | 3.354 |
-| C. elegans volumes, DANDI:000541 | 32 × 256 × 128 × 21 | 44.814 | 30.348 | 31.860 | 35.319 | 28.524 |
-| sea surface temperature, OISST | 30 × 720 × 1440 | 4.723 | 5.327 | 5.797 | 3.182 | 3.626 |
-| infrared, GOES-16 band 13 | 12 × 1500 × 2500 | 2.246 | 2.331 | 2.413 | 1.906 | 2.277 |
+| Excerpt | Shape | mode 0 | mode 1, one axis | mode 1, last axis | mode 1, each axis | no delta, mode 0 | no delta, mode 1, axes after 0 | no delta, mode 1, every axis |
+|---|---|---|---|---|---|---|---|---|
+| two-photon, DANDI:000871 | 64 × 512 × 512 | 1.551 | 1.470 | 1.468 | 1.458 | 1.621 | 1.544 | 1.525 |
+| two-photon, DANDI:000219 | 500 × 159 × 161 | 2.991 | 2.919 | 2.918 | 2.937 | 3.236 | 2.948 | 3.036 |
+| two-photon, DANDI:000402 | 500 × 140 × 140 | 1.418 | 1.414 | 1.413 | 1.413 | 1.427 | 1.473 | 1.472 |
+| C. elegans, DANDI:001075 | 57 × 512 × 512 | 3.005 | 2.948 | 2.929 | 2.927 | 3.183 | 3.174 | 3.189 |
+| zebrafish plane, DANDI:000350 | 8 × 940 × 2048 | 3.134 | 3.162 | 3.107 | 3.101 | 2.839 | 3.354 | 3.374 |
+| C. elegans volumes, DANDI:000541 | 32 × 256 × 128 × 21 | 44.814 | 30.348 | 37.565 | 31.860 | 35.319 | 28.524 | 34.159 |
+| sea surface temperature, OISST | 30 × 720 × 1440 | 4.723 | 5.327 | 5.272 | 5.797 | 3.182 | 3.626 | 4.630 |
+| infrared, GOES-16 band 13 | 12 × 1500 × 2500 | 2.246 | 2.331 | 2.331 | 2.413 | 1.906 | 2.277 | 2.395 |
 
-- On the two satellite grids, the transform along latitude and longitude gave the best ratio, 8.8% and 3.5% above the transform along one axis, and 23% and 7% above mode 0.
-- On the six microscopy excerpts, no choice with several Haar axes and differences in time was the best. Five were compressed best with no difference axis (three in mode 0 and two in mode 1), by 4% to 8% over the best choice with differences in time, and the sixth in mode 0 with differences in time.
+- On the two satellite grids, the transform along latitude and longitude gave the best ratio, 10.0% and 3.5% above the transform along longitude alone, 8.8% and 3.5% above the transform of the flattened row, and 23% and 7% above mode 0.
+- On the six microscopy excerpts, no choice with several Haar axes and differences in time was the best. Five were compressed best with no difference axis (two in mode 0 and three in mode 1), by 4% to 8% over the best choice with differences in time, and the sixth in mode 0 with differences in time.
+- With no difference axis, the default Haar axes, which include axis 0, raised the ratio over the Haar axes after axis 0 on the two grids, DANDI:000219 and DANDI:000541, by 3% to 28%, and changed it by less than 1.3% on the other four.
 - The machine was in use during the measurement, and the speeds of one chunk varied by a factor of two between runs, so only ratios of speeds within a run are given, over four runs on the sea surface temperatures. In mode 1, the chunk was decoded with two Haar axes at 61% to 74% of the speed with one axis. In mode 0, the chunk stored as (latitude, longitude, time) was decoded at 71% to 79% of the speed of the chunk stored as (time, latitude, longitude).
 
 These are single excerpts, from outside the shared benchmark, which holds only electrophysiology, and nobody other than their author has rerun them. They support having the parameters. They are not enough to choose defaults for imaging, or to settle that version 1.0 needs several Haar axes (`SPEC.md`, section 11, question 8).
 
-**Reason.** The position of the time axis is set by the files that already exist and by the way they are read. Zarr's transpose codec could move it, but HDF5 has no such filter, and neither can give a Haar transform along two axes. Holding the axes in the header keeps chunks self-describing, so that the same bytes serve in HDF5 and in Zarr. No difference axis was included now because it costs little (the chunk is one row, so the tiles and the transform need no other case) and because it gave the best ratio on five of the eight excerpts.
+**Reason.** The position of the time axis is set by the files that already exist and by the way they are read. Zarr's transpose codec could move it, but it copies the whole chunk, HDF5 has no such filter, and neither can give a Haar transform along two axes. Holding the axes in the header keeps chunks self-describing, so that the same bytes serve in HDF5 and in Zarr. No difference axis was included in this change because it costs little (the chunk is one row, so the tiles and the transform need no other case) and because it gave the best ratio on five of the eight excerpts.
 
 **Rejected.**
 
@@ -94,11 +95,11 @@ When the rule gives s = 0 for the first tile of a chunk, the trial of the split 
 
 ## Mean prediction is not in version 0.1 (December 19, 2026)
 
-**Chosen.** Version 0.1 defines modes 0 and 1. The mode values 2 and 3, and bytes 20 to 23 of the header, are reserved, so that mean prediction across columns can be added in a later minor version without changing the layout. Its draft definition is in sections 5.2 and 5.3 of [`SPEC.md` at commit dc17496](https://github.com/NeurodataWithoutBorders/deltazig/blob/dc17496/SPEC.md): mode 2 predicts each column from the mean of the columns before it, and mode 3 does the same within interleaved groups of columns, such as the channels that a Neuropixels 1.0 probe converts in the same time slot.
+**Chosen.** Version 0.1 defines modes 0 and 1. The mode values 2 and 3 are reserved, so that mean prediction across columns can be added in a later minor version. Its draft definition is in sections 5.2 and 5.3 of [`SPEC.md` at commit dc17496](https://github.com/NeurodataWithoutBorders/deltazig/blob/dc17496/SPEC.md): mode 2 predicts each column from the mean of the columns before it, and mode 3 does the same within interleaved groups of columns, such as the channels that a Neuropixels 1.0 probe converts in the same time slot. That draft put the two 16-bit parameters of mode 3 in bytes 20 to 23 of the header, which hold haar_axes ("The difference axis and the Haar axes"), so mode 3 would need another place for them.
 
 **Measurements** (ephys-lossless-compression, [`explored/README.md`](https://github.com/rly/ephys-lossless-compression/blob/5af88e1/explored/README.md), "Mean modes in deltazig"). The blosc2-deltazig prototype implements both modes. On 38 recordings, a choice among the four modes gave the same ratio as the choice between modes 0 and 1 on all but three: dwiel-np07-ap rose by 20% (from 2.79 to 3.34), ibl-cshl047-ap by 1.7% and mohapatra-m509-ap by 0.6%. On recordings whose values lie on a grid, the mean modes lowered the ratio by 19% to 29%, and the trials did not choose them. Blocks in the mean modes were decoded at a median of about 1.0 GB/s, against 1.6 GB/s for mode 0 in the same session. The gain on dwiel-np07-ap comes from noise tied to the probe's sampling slots. On the other recordings, the Haar mode already removed what a mean would.
 
-**Rejected.** Modes 2 and 3 in version 0.1, because they raised the ratio by more than 2% on one recording of 38, and every decoder would have to implement and test them. Their addition should be reconsidered when recordings from another source show noise tied to the sampling slots, and the group parameters of mode 3 should then be measured for probes other than Neuropixels 1.0. If mode 3 is added, bytes 20 to 23 should be required to be 0 in a chunk with no tile in mode 3.
+**Rejected.** Modes 2 and 3 in version 0.1, because they raised the ratio by more than 2% on one recording of 38, and every decoder would have to implement and test them. Their addition should be reconsidered when recordings from another source show noise tied to the sampling slots, and the group parameters of mode 3 should then be measured for probes other than Neuropixels 1.0. If mode 3 is added, the bytes that hold its parameters should be required to be 0 in a chunk with no tile in mode 3.
 
 ## Recovering the codes of values on a grid (December 20, 2026)
 

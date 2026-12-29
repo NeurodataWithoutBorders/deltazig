@@ -21,7 +21,8 @@ typedef enum haar_kind { HAAR_IDENTITY, HAAR_WHOLE_ROW, HAAR_ALONG_AXES } haar_k
  * The Haar transform of a row (section 5.1). The axes are those of the row,
  * without the axes of one element, and with neighboring axes that are not Haar
  * axes joined into one, which changes neither the positions nor the values.
- * ndim is at least 1 if kind is HAAR_ALONG_AXES.
+ * ndim is at least 2 if kind is HAAR_ALONG_AXES, because a plan of one axis is
+ * HAAR_WHOLE_ROW.
  */
 typedef struct haar_plan {
     haar_kind kind;

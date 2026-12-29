@@ -121,9 +121,11 @@ def ratios(context, array):
     choices = {
         "mode 0": (array, options(0)),
         "one-axis Haar": (flat, options(1)),
+        "Haar along the last axis": (array, options(1, 0, (array.ndim - 1,))),
         "Haar": (array, options(1)),
         "no delta, mode 0": (array, options(0, None)),
-        "no delta, Haar": (array, options(1, None, space)),
+        "no delta, Haar after axis 0": (array, options(1, None, space)),
+        "no delta, Haar": (array, options(1, None)),
     }
     return {name: array.nbytes / len(encode(context, *arguments)) for name, arguments in choices.items()}
 
@@ -187,8 +189,8 @@ def main():
     directory = pathlib.Path(sys.argv[1])
     directory.mkdir(parents=True, exist_ok=True)
     context = library.LIBRARY.dz_context_create()
-    print("| Excerpt | Shape | mode 0 | mode 1, one axis | mode 1, each axis | no delta, mode 0 | no delta, mode 1 |")
-    print("|---|---|---|---|---|---|---|")
+    print("| Excerpt | Shape | mode 0 | mode 1, one axis | mode 1, last axis | mode 1, each axis | no delta, mode 0 | no delta, mode 1, axes after 0 | no delta, mode 1, every axis |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for name in EXCERPTS:
         array = load(directory, name)
         shape = " × ".join(map(str, array.shape))

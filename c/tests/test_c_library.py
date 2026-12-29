@@ -138,7 +138,7 @@ def test_decode_rows(context, entry):
     expected = np.load(CONFORMANCE / entry["array"])
     delta_axis = ref.parse_header(chunk).delta_axis
     if delta_axis is None:
-        expected = expected[np.newaxis]  # the one row
+        expected = expected.reshape(1, -1)  # the one row
         delta_axis = 0
     n0 = expected.shape[delta_axis]
     rng = np.random.default_rng(len(chunk))
@@ -266,7 +266,7 @@ def axes_choices(ndim):
 
 
 @pytest.mark.parametrize("dtype", ["int8", "uint16", "int32", "uint64"])
-@pytest.mark.parametrize("shape", [(40, 13), (13, 70), (7, 9, 50), (50, 5, 8), (1, 6, 1, 9), (4, 3, 5, 6), (2, 3, 2, 3, 4)])
+@pytest.mark.parametrize("shape", [(40, 13), (13, 70), (7, 9, 50), (50, 5, 8), (5, 40, 7), (1, 6, 1, 9), (4, 3, 5, 6), (2, 3, 2, 3, 4)])
 def test_axes_match_reference(context, dtype, shape):
     """For every choice of the axes, the C encoder writes the transform of the reference encoder, and decodes it."""
     rng = np.random.default_rng(sum(shape))
@@ -282,6 +282,17 @@ def test_axes_match_reference(context, dtype, shape):
                 assert np.array_equal(ref.decode(chunk), array), options
                 status, decoded = c_decode(context, chunk)
                 assert status == 0 and np.array_equal(decoded, array), options
+
+
+@pytest.mark.parametrize("delta_axis", [0, 31, None])
+def test_32_dimensions_match_reference(context, delta_axis):
+    """At 32 dimensions, the C encoder writes the header and the transform of the reference encoder, with the default Haar axes."""
+    shape = (3, 2) + (1,) * 29 + (8,)
+    array = generate_conformance.extremes(np.random.default_rng(32), shape, "int16")
+    for mode in ref.MODES:
+        chunk = c_encode(context, array, 2, mode, split=0, delta_axis=delta_axis)
+        assert chunk == ref.encode(array, block_rows=2, mode=mode, split=0, delta_axis=delta_axis)
+        assert np.array_equal(ref.decode(chunk), array)
 
 
 @pytest.mark.parametrize("delta_axis, haar_axes", [(0, None), (1, None), (2, None), (None, None), (0, (2,)), (None, (1, 2))])

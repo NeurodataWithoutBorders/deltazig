@@ -356,6 +356,10 @@ def axes_files(w, rng):
     add("ndim_32_haar_31", "a chunk of 32 dimensions, of shape (8, 3, 1, ..., 1, 4), delta_axis 0 and haar_axes [31]", array, block_rows=8, mode=1, haar_axes=[31])
     array = field((12, 16, 200), 2)
     w.add_valid("axes_recommended_settings", "shape (12, 16, 200), delta_axis 2, B, the mode and the split chosen as section 8 recommends", array, ref.encode(array, delta_axis=2))
+    array = field((5, 40, 7), 1)
+    add("delta_middle_tile_40_rows", "shape (5, 40, 7), delta_axis 1 and B = 40, so one tile of 40 rows, each of 5 runs of 7 values", array, block_rows=40, mode=1, delta_axis=1)
+    array = field((3, 2) + (1,) * 29 + (8,), 0)
+    add("ndim_32_no_delta", "a chunk of 32 dimensions, of shape (3, 2, 1, ..., 1, 8), with no difference axis and every axis a Haar axis", array, mode=1, delta_axis=None)
 
 
 def split_files(w, rng):
@@ -455,6 +459,7 @@ def invalid_files(w, rng):
     w.add_invalid("no_delta_group_columns", 6, "shape (300, 16), delta_axis 255 and G = 16, where C = 4800, with a directory of one tile", header_only(0x00, (300, 16), 300, 16, delta_axis=255) + zero_directory(1, 1))
     w.add_invalid("no_delta_above_2_27", 6, "shape (2, 2^26 + 1) and delta_axis 255, a row of 2^27 + 2 elements, with a directory of one tile", header_only(0x00, (2, 2**26 + 1), 1, 2**27 + 2, delta_axis=255) + zero_directory(1, 1))
     w.add_invalid("delta_axis_1_tile_above_2_27", 6, "shape (2^26 + 1, 2), delta_axis 1 and B = 2, a tile of 2^27 + 2 elements, with a directory of one tile", header_only(0x00, (2**26 + 1, 2), 2, 2**26 + 1, delta_axis=1) + zero_directory(1, 1))
+    w.add_invalid("delta_axis_1_rows_above_axis_0", 6, "shape (1, 4, 2^26), delta_axis 1 and B = 4, a tile of 4 rows of 2^26 elements, more rows than the length of axis 0, with a directory of one tile", header_only(0x00, (1, 4, 2**26), 4, 2**26, delta_axis=1) + zero_directory(1, 1))
 
     # Condition 7.
     w.add_invalid("directory_tiles_of_axis_0", 7, "shape (2, 6), delta_axis 1 and B = 1, so 6 tiles, with a directory of 2 tiles, the number with delta_axis 0", header_only(0x00, (2, 6), 1, 2, delta_axis=1) + zero_directory(1, 2))
