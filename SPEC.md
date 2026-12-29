@@ -229,7 +229,7 @@ An encoded chunk holds its own parameters, so the same bytes serve as an HDF5 ch
   {"name": "deltazig", "configuration": {"block_rows": 2000, "mode": "auto", "level": 1, "delta_axis": 2, "haar_axes": [0, 1], "split": "auto", "checksum": false}}
   ```
 
-  mode is 0, 1 or "auto", the trial of section 8. delta_axis is an axis, or null for no difference axis, and is 0 if it is not given. haar_axes is a list of axes, and holds every axis other than the difference axis if it is not given. split is "none", "rule" (the rule of section 8 in every tile) or "auto" (its trial), and is "auto" if it is not given. checksum is true to write the content checksum of each zstd frame, and is false if it is not given. Zarr's transpose codec can also move the time axis to the front, but it copies the whole chunk, and it does not give a Haar transform along two axes. The codec converts an array that it receives in big-endian byte order to little-endian before it encodes it.
+  mode is 0, 1 or "auto", the trial of section 8. delta_axis is an axis, or null for no difference axis, and is 0 if it is not given. haar_axes is a list of axes, and holds every axis other than the difference axis if it is not given. split is "none", "rule" (the rule of section 8 in every tile) or "auto" (its trial), and is "auto" if it is not given. checksum is true to write the content checksum of each zstd frame, and is false if it is not given. The codec converts an array that it receives in big-endian byte order to little-endian before it encodes it.
 - **WebAssembly.** The same C library compiled with Emscripten, with libzstd, for HDF5 readers such as h5wasm and Zarr readers such as zarrita.js.
 
 ## 10. Conformance
