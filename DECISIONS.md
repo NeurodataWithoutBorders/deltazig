@@ -46,21 +46,22 @@ Each entry records what was chosen, the measurements behind it, and what was rej
 
 **Chosen.** Two parameters of the chunk, stored in its header, name the axis along which differences are taken (delta_axis, or none) and the axes of the Haar transform (haar_axes), as [proposed in issue 1](https://github.com/NeurodataWithoutBorders/deltazig/issues/1#issuecomment-7926080996). The defaults are axis 0 and every other axis. With several Haar axes, the transform is separable: each level visits every Haar axis once, and the next level acts on the low-pass part along all of them (`SPEC.md`, section 5.1). A chunk whose row has at most one axis longer than 1, such as a (time, channels) chunk with the defaults, has the same tile directory and payload as before, and differs only in bytes 20 to 23. A chunk in mode 1 whose row has two or more axes longer than 1 does not, because its row was transformed before as one sequence of C values. A chunk written before this change has 0 in bytes 20 to 23, which means no Haar axis, so if it has tiles in mode 1, they are decoded to wrong values without an error.
 
-**Measurements** ([`benchmarks/measure_axes.py`](benchmarks/measure_axes.py), on one Apple M5 Max, one thread, libzstd 1.6.0). Each excerpt was encoded as one chunk by the C library, with the B, the zstd level and the trial of the split of section 8. The numbers are compression ratios. "One axis" is the transform before this change.
+**Measurements** ([`benchmarks/measure_axes.py`](benchmarks/measure_axes.py), on one Apple M5 Max, one thread, libzstd 1.6.0). Each excerpt was encoded as one chunk by the C library, with the B, the zstd level and the trial of the split of section 8. The numbers are compression ratios. "One axis" is the transform of the flattened row, as one sequence of C values, which was the transform before this change. "Last axis" is the transform along the last axis alone, and "each axis" along every axis but the difference axis. With no difference axis, "axes after 0" leaves axis 0 out of the Haar axes, and "every axis" is the default. The columns "last axis" and "every axis" were measured on an Apple M1 Pro, on which the other columns gave the same ratios.
 
-| Excerpt | Shape | mode 0 | mode 1, one axis | mode 1, each axis | no delta, mode 0 | no delta, mode 1 |
-|---|---|---|---|---|---|---|
-| two-photon, DANDI:000871 | 64 × 512 × 512 | 1.551 | 1.470 | 1.458 | 1.621 | 1.544 |
-| two-photon, DANDI:000219 | 500 × 159 × 161 | 2.991 | 2.919 | 2.937 | 3.236 | 2.948 |
-| two-photon, DANDI:000402 | 500 × 140 × 140 | 1.418 | 1.414 | 1.413 | 1.427 | 1.473 |
-| C. elegans, DANDI:001075 | 57 × 512 × 512 | 3.005 | 2.948 | 2.927 | 3.183 | 3.174 |
-| zebrafish plane, DANDI:000350 | 8 × 940 × 2048 | 3.134 | 3.162 | 3.101 | 2.839 | 3.354 |
-| C. elegans volumes, DANDI:000541 | 32 × 256 × 128 × 21 | 44.814 | 30.348 | 31.860 | 35.319 | 28.524 |
-| sea surface temperature, OISST | 30 × 720 × 1440 | 4.723 | 5.327 | 5.797 | 3.182 | 3.626 |
-| infrared, GOES-16 band 13 | 12 × 1500 × 2500 | 2.246 | 2.331 | 2.413 | 1.906 | 2.277 |
+| Excerpt | Shape | mode 0 | mode 1, one axis | mode 1, last axis | mode 1, each axis | no delta, mode 0 | no delta, mode 1, axes after 0 | no delta, mode 1, every axis |
+|---|---|---|---|---|---|---|---|---|
+| two-photon, DANDI:000871 | 64 × 512 × 512 | 1.551 | 1.470 | 1.468 | 1.458 | 1.621 | 1.544 | 1.525 |
+| two-photon, DANDI:000219 | 500 × 159 × 161 | 2.991 | 2.919 | 2.918 | 2.937 | 3.236 | 2.948 | 3.036 |
+| two-photon, DANDI:000402 | 500 × 140 × 140 | 1.418 | 1.414 | 1.413 | 1.413 | 1.427 | 1.473 | 1.472 |
+| C. elegans, DANDI:001075 | 57 × 512 × 512 | 3.005 | 2.948 | 2.929 | 2.927 | 3.183 | 3.174 | 3.189 |
+| zebrafish plane, DANDI:000350 | 8 × 940 × 2048 | 3.134 | 3.162 | 3.107 | 3.101 | 2.839 | 3.354 | 3.374 |
+| C. elegans volumes, DANDI:000541 | 32 × 256 × 128 × 21 | 44.814 | 30.348 | 37.565 | 31.860 | 35.319 | 28.524 | 34.159 |
+| sea surface temperature, OISST | 30 × 720 × 1440 | 4.723 | 5.327 | 5.272 | 5.797 | 3.182 | 3.626 | 4.630 |
+| infrared, GOES-16 band 13 | 12 × 1500 × 2500 | 2.246 | 2.331 | 2.331 | 2.413 | 1.906 | 2.277 | 2.395 |
 
-- On the two satellite grids, the transform along latitude and longitude gave the best ratio, 8.8% and 3.5% above the transform along one axis, and 23% and 7% above mode 0.
-- On the six microscopy excerpts, no choice with several Haar axes and differences in time was the best. Five were compressed best with no difference axis (three in mode 0 and two in mode 1), by 4% to 8% over the best choice with differences in time, and the sixth in mode 0 with differences in time.
+- On the two satellite grids, the transform along latitude and longitude gave the best ratio, 10.0% and 3.5% above the transform along longitude alone, 8.8% and 3.5% above the transform of the flattened row, and 23% and 7% above mode 0.
+- On the six microscopy excerpts, no choice with several Haar axes and differences in time was the best. Five were compressed best with no difference axis (two in mode 0 and three in mode 1), by 4% to 8% over the best choice with differences in time, and the sixth in mode 0 with differences in time.
+- With no difference axis, the default Haar axes, which include axis 0, raised the ratio over the Haar axes after axis 0 on the two grids, DANDI:000219 and DANDI:000541, by 3% to 28%, and changed it by less than 1.3% on the other four.
 - The machine was in use during the measurement, and the speeds of one chunk varied by a factor of two between runs, so only ratios of speeds within a run are given, over four runs on the sea surface temperatures. In mode 1, the chunk was decoded with two Haar axes at 61% to 74% of the speed with one axis. In mode 0, the chunk stored as (latitude, longitude, time) was decoded at 71% to 79% of the speed of the chunk stored as (time, latitude, longitude).
 
 These are single excerpts, from outside the shared benchmark, which holds only electrophysiology, and nobody other than their author has rerun them. They support having the parameters. They are not enough to choose defaults for imaging, or to settle that version 1.0 needs several Haar axes (`SPEC.md`, section 11, question 8).
