@@ -222,14 +222,14 @@ An encoded chunk holds its own parameters, so the same bytes serve as an HDF5 ch
   | 9 | set_local | ndim |
   | 10 to 9 + ndim | set_local | The chunk shape |
 
-  For a (latitude, longitude, time) dataset, entry 4 is 2 and entry 5 is 3 (binary 011). A mask of 0 needs no other meaning, because an encoder that uses no Haar axis uses mode 0. The set_local callback refuses axes that condition 3 of section 7 rejects.
+  For a (latitude, longitude, time) dataset, entry 4 is 2 and entry 5 is 3 (binary 011). A mask of 0 does not mean an empty set of Haar axes. A chunk is encoded without the Haar transform by setting entry 2 to mode 0. The set_local callback refuses axes that condition 3 of section 7 rejects.
 - **Zarr v3.** An array-to-bytes codec, with a name registered in the Zarr codec registry and a JSON schema of its configuration. Its configuration holds the encoder's choices, each optional with the default of section 8, so that a configuration that gives only the codec's name is valid, and a decoder reads the parameters from the encoded chunk. For example,
 
   ```json
   {"name": "deltazig", "configuration": {"block_rows": 2000, "mode": "auto", "level": 1, "delta_axis": 2, "haar_axes": [0, 1], "split": "auto", "checksum": false}}
   ```
 
-  mode is 0, 1 or "auto", the trial of section 8. delta_axis is an axis, or null for no difference axis, and is 0 if it is not given. haar_axes is a list of axes, and holds every axis other than the difference axis if it is not given. split is "none", "rule" (the rule of section 8 in every tile) or "auto" (its trial), and is "auto" if it is not given. checksum is true to write the content checksum of each zstd frame, and is false if it is not given. The codec converts an array that it receives in big-endian byte order to little-endian before it encodes it.
+  mode is 0, 1 or "auto", the trial of section 8. delta_axis is an axis, or null for no difference axis, and is 0 if it is not given. haar_axes is a list of axes, and holds every axis other than the difference axis if it is not given. An empty list gives the same chunk as mode 0 with haar_axes not given, whatever mode is, so the haar_axes field of its header holds every axis other than the difference axis. split is "none", "rule" (the rule of section 8 in every tile) or "auto" (its trial), and is "auto" if it is not given. checksum is true to write the content checksum of each zstd frame, and is false if it is not given. The codec converts an array that it receives in big-endian byte order to little-endian before it encodes it.
 - **WebAssembly.** The same C library compiled with Emscripten, with libzstd, for HDF5 readers such as h5wasm and Zarr readers such as zarrita.js.
 
 ## 10. Conformance

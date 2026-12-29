@@ -301,6 +301,21 @@ def valid_files(w, rng):
     axes_files(w, np.random.default_rng(SEED + 2))
 
 
+def mode_1_without_haar_axes(array, **options):
+    """A chunk in mode 1 with no Haar axis, which section 7 allows and the reference encoder does not write.
+
+    Mode 1 then changes no value, so this is the chunk of mode 0 with another haar_axes field and other transform bytes.
+    """
+    chunk = bytearray(encode(array, mode=0, **options))
+    header = ref.parse_header(bytes(chunk))
+    chunk[20:24] = bytes(4)
+    entry_size = 1 + 5 * array.dtype.itemsize
+    tiles = -(-array.shape[0] // header.block_rows)
+    for t in range(tiles):
+        chunk[header.size + t * entry_size] |= 1
+    return bytes(chunk)
+
+
 def axes_files(w, rng):
     """Valid files of the difference axis and the Haar axes (sections 2 and 5.1), from a generator of their own."""
 
@@ -327,7 +342,7 @@ def axes_files(w, rng):
     add("time_y_x", "shape (60, 5, 9), delta_axis 0, haar_axes [1, 2], whose lengths take 3 and 4 levels", array, block_rows=25, mode=1)
     add("haar_y", "shape (60, 5, 9), delta_axis 0, haar_axes [1] only", array, block_rows=25, mode=1, haar_axes=[1])
     add("haar_x", "shape (60, 5, 9), delta_axis 0, haar_axes [2] only", array, block_rows=25, mode=1, haar_axes=[2])
-    add("haar_none", "shape (60, 5, 9), delta_axis 0 and no Haar axis, so mode 1 changes no value", array, block_rows=25, mode=1, haar_axes=[])
+    w.add_valid("axes_haar_none", "shape (60, 5, 9), delta_axis 0 and no Haar axis, so mode 1 changes no value", array, mode_1_without_haar_axes(array, block_rows=25))
     array = field((6, 40, 11), 1)
     add("delta_middle", "shape (6, 40, 11), delta_axis 1, haar_axes [0, 2], tiles in modes 1 and 0", array, block_rows=20, mode=[1, 0], delta_axis=1)
     array = field((30, 3, 6, 5), 0)

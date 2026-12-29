@@ -73,6 +73,7 @@ These are single excerpts, from outside the shared benchmark, which holds only e
 - Each axis transformed through all of its levels before the next axis. On the first tile of each excerpt, transformed with NumPy (the last table of the script), it gave a lower ratio than the chosen order on all eight excerpts, by 0.6% to 28%.
 - One level only. In the same table, it gave a lower ratio on the two satellite grids (by 1.5% and 4.3%) and on the zebrafish excerpt, and a higher one on the other five, which mode 0 compressed better than either.
 - A header that marks the default Haar axes with a mask of 0. It would have left the existing test files unchanged, but it gives a chunk two forms of the same parameters, and a decoder a rule to apply. The options of the C library and the cd_values do use 0 for the default.
+- A way to ask the C library or the HDF5 filter for an empty set of Haar axes. A mask of 0 means the default there, and with 32 dimensions and no difference axis no other value is free. An empty set would only give mode 1 the result of mode 0, so an empty list in the Zarr configuration or the reference encoder gives the chunk of mode 0. The format still allows mode 1 with no Haar axis, and the test file `axes_haar_none` covers it.
 - Tiles for a chunk with no difference axis. They would need another axis along which to divide the chunk, or Haar axes that a tile cuts. This can be added in a later minor version.
 
 ## The split (December 21, 2026)

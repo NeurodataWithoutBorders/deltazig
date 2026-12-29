@@ -181,6 +181,16 @@ def test_encode_rejects_axes(options):
         ref.encode(np.zeros((3, 2), dtype="<i2"), **options)
 
 
+@pytest.mark.parametrize("delta_axis", [0, 1, None])
+@pytest.mark.parametrize("mode", [0, 1, "trial"])
+def test_empty_haar_axes_give_mode_0(delta_axis, mode):
+    """Section 9: an empty list of Haar axes gives the chunk of mode 0 with the default Haar axes in its header."""
+    array = generate_conformance.recording(np.random.default_rng(1), (20, 6, 9), "int16")
+    chunk = ref.encode(array, mode=mode, delta_axis=delta_axis, haar_axes=[])
+    assert chunk == ref.encode(array, mode=0, delta_axis=delta_axis)
+    assert np.array_equal(ref.decode(chunk), array)
+
+
 def test_recommended_block_rows():
     """The examples given in section 8."""
     assert ref.recommended_block_rows((100_000, 384), 2) == 2000

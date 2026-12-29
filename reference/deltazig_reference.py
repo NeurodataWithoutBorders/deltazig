@@ -648,9 +648,12 @@ def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial",
     of each tile, each a split or "rule". code_plane maps the bytes of a plane
     to a (coding, data) pair, by default as in section 8. delta_axis is the
     difference axis, or None for no difference. haar_axes are the axes of the
-    transform of mode 1, by default every axis but delta_axis.
+    transform of mode 1, by default every axis but delta_axis. An empty
+    haar_axes gives the chunk of mode 0, whatever mode is (section 9).
     """
     array = np.asarray(array)
+    if haar_axes is not None and len(haar_axes) == 0:
+        mode, haar_axes = 0, None
     if array.ndim < 1 or array.ndim > MAX_NDIM:
         raise ValueError(f"a chunk has 1 to {MAX_NDIM} dimensions, not {array.ndim}")
     if 0 in array.shape:

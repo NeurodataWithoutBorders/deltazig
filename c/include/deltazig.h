@@ -153,7 +153,8 @@ typedef struct dz_encode_options {
     int zstd_checksum;   /* nonzero to write the content checksum of each frame */
     int split;           /* DZ_SPLIT_NONE, DZ_SPLIT_RULE or DZ_SPLIT_TRIAL */
     uint8_t delta_axis;  /* the difference axis, or DZ_NO_DELTA_AXIS */
-    uint32_t haar_axes;  /* bit i is axis i, or DZ_HAAR_AXES_DEFAULT for every axis but delta_axis */
+    uint32_t haar_axes;  /* bit i is axis i, or DZ_HAAR_AXES_DEFAULT for every axis but delta_axis.
+                            For no Haar axis, set mode to DZ_MODE_DIFFERENCE. */
 } dz_encode_options;
 
 /* Options as SPEC.md section 8 recommends: B by its rule, the trials of the mode and the split, zstd level 1, no checksum, and differences along axis 0. */
