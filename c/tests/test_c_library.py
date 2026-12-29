@@ -266,7 +266,7 @@ def axes_choices(ndim):
 
 
 @pytest.mark.parametrize("dtype", ["int8", "uint16", "int32", "uint64"])
-@pytest.mark.parametrize("shape", [(40, 13), (13, 70), (7, 9, 50), (50, 5, 8), (1, 6, 1, 9), (4, 3, 5, 6), (2, 3, 2, 3, 4)])
+@pytest.mark.parametrize("shape", [(40, 13), (13, 70), (7, 9, 50), (50, 5, 8), (5, 40, 7), (1, 6, 1, 9), (4, 3, 5, 6), (2, 3, 2, 3, 4)])
 def test_axes_match_reference(context, dtype, shape):
     """For every choice of the axes, the C encoder writes the transform of the reference encoder, and decodes it."""
     rng = np.random.default_rng(sum(shape))
