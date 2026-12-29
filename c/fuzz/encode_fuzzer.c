@@ -8,14 +8,15 @@
  *              the left shift of each step, so that the differences span
  *              the splits of section 5.
  *     byte 1   the mode (byte 1 mod 3, minus 1) and the split (byte 1 / 3
- *              mod 3, minus 1), each a trial, 0 or 1, and the checksum of
- *              each zstd frame (byte 1 / 9 mod 2).
+ *              mod 3, minus 1), each a trial, 0 or 1, the checksum of each
+ *              zstd frame (byte 1 / 9 mod 2), and G (byte 1 / 18, from 0
+ *              to 14, or 0 for C if that exceeds the number of columns).
  *     byte 2   the number of columns, minus 1.
  *     byte 3   B, or 0 for the value of section 8.
  *     the rest the values, row by row, or with bit 3 of byte 0, one step for
  *              each value, read as a signed byte.
  *
- * The target encodes the chunk into a buffer of dz_encoded_size_bound bytes,
+ * The target encodes the chunk into a buffer of dz_encoded_size_bound_groups bytes,
  * decodes it, and aborts if encoding fails, if the encoded chunk is longer than
  * the bound, if decoding fails, or if the decoded values differ.
  */
@@ -72,6 +73,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     options.split = data[1] / 3 % 3 - 1;
     options.zstd_checksum = data[1] / 9 % 2;
     uint64_t columns = (uint64_t)data[2] + 1;
+    options.group_columns = data[1] / 18u <= columns ? data[1] / 18u : 0;
     options.block_rows = data[3];
     const uint8_t *rest = data + 4;
     size_t rest_size = size - 4;
@@ -105,7 +107,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         memcpy(values, rest, count * width);
     }
 
-    size_t bound = dz_encoded_size_bound(dtype, 2, shape, options.block_rows);
+    size_t bound = dz_encoded_size_bound_groups(dtype, 2, shape, options.block_rows, options.group_columns);
     if (bound == 0) {
         abort();
     }
