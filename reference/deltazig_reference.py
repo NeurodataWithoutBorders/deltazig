@@ -9,6 +9,7 @@ The encoder writes the test files in conformance/.
 """
 
 import math
+import operator
 import struct
 
 import numpy as np
@@ -599,7 +600,7 @@ def split_rule(z):
 def encode_tile(x, mode, split_choice, code_plane, shape=None, axes=(0,)):
     """The directory entry and the data of one tile. split_choice is a split from 0 to 7 or "rule" (section 8)."""
     z = transform_tile(x, mode, shape, axes)
-    s = split_rule(z) if split_choice == "rule" else split_choice
+    s = split_rule(z) if split_choice == "rule" else operator.index(split_choice)
     entry, data = encode_split_tile(z, mode, s, code_plane)
     if split_choice == "rule" and s > 0 and len(data) > x.nbytes:
         entry, data = encode_split_tile(z, mode, 0, code_plane)
@@ -636,7 +637,8 @@ def check_axes(ndim, delta_axis, haar_axes):
         return tuple(axis for axis in range(ndim) if axis != delta_axis)
     if any(axis not in range(ndim) or axis == delta_axis for axis in haar_axes):
         raise ValueError(f"haar_axes {haar_axes} are not axes of the chunk other than delta_axis")
-    return tuple(sorted(set(haar_axes)))
+    # As Python integers, because 1 << axis is computed in the type of a NumPy scalar, and can overflow it.
+    return tuple(sorted({operator.index(axis) for axis in haar_axes}))
 
 
 def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial", delta_axis=0, haar_axes=None):
@@ -646,11 +648,11 @@ def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial",
     (section 8), or a sequence with the mode of each tile. split is a split
     from 0 to 7, "rule" or "trial" (section 8), or a sequence with the split
     of each tile, each a split or "rule". code_plane maps the bytes of a plane
-    to a (coding, data) pair, by default as in section 8. delta_axis is the
-    difference axis, or None for no difference. haar_axes are the axes of the
-    transform of mode 1, by default every axis but delta_axis. If haar_axes is
-    given and empty, the chunk is that of mode 0, whichever valid mode is given
-    (section 9).
+    to a (coding, data) pair, by default as in section 8. The trials use the
+    default, whichever code_plane is given. delta_axis is the difference axis,
+    or None for no difference. haar_axes are the axes of the transform of mode
+    1, by default every axis but delta_axis. If haar_axes is given and empty,
+    the chunk is that of mode 0, whichever valid mode is given (section 9).
     """
     array = np.asarray(array)
     given_no_haar_axis = haar_axes is not None and len(haar_axes) == 0
@@ -668,6 +670,7 @@ def encode(array, block_rows=None, mode="trial", code_plane=None, split="trial",
     n, columns = rows.shape
     if block_rows is None:
         block_rows = recommended_block_rows(array.shape, nbytes, delta_axis)
+    block_rows = operator.index(block_rows)
     if not 1 <= block_rows <= 2**32 - 1:
         raise ValueError(f"block_rows {block_rows} is not between 1 and 2^32 - 1")
     if min(n, block_rows) * columns > MAX_TILE_ELEMENTS:

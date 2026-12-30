@@ -191,6 +191,23 @@ def test_empty_haar_axes_give_mode_0(delta_axis, mode):
     assert np.array_equal(ref.decode(chunk), array)
 
 
+@pytest.mark.parametrize(
+    "options",
+    [dict(haar_axes=[np.uint8(8)]), dict(haar_axes=[np.int8(7)]), dict(block_rows=np.uint32(4)), dict(split=np.uint8(4))],
+    ids=str,
+)
+def test_options_of_numpy_types(options):
+    """Options given as NumPy integers write the chunk of the same Python integers.
+
+    NumPy 2 computes 1 << axis, -n // block_rows and size * split in the narrow type of the option, where they overflow.
+    """
+    array = np.arange(64, dtype="<i2").reshape((4,) + (1,) * 6 + (2, 8))
+    plain = {name: [int(v) for v in value] if isinstance(value, list) else int(value) for name, value in options.items()}
+    chunk = ref.encode(array, mode=1, **options)
+    assert chunk == ref.encode(array, mode=1, **plain)
+    assert np.array_equal(ref.decode(chunk), array)
+
+
 def test_recommended_block_rows():
     """The examples given in section 8."""
     assert ref.recommended_block_rows((100_000, 384), 2) == 2000

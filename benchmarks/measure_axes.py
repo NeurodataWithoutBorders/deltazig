@@ -6,8 +6,9 @@ The excerpts are downloaded to DIRECTORY on the first run (about 340 MB in memor
 NOAA) and kept there as .npy files. Each excerpt is encoded as one chunk by the C library, on one thread, with the B
 and the zstd level of SPEC.md section 8 and the trial of the split. The script prints the compression ratio of each
 choice, the speeds of a chunk stored with time last, and the ratios of the first tile with other orders of the steps of
-the Haar transform, which are computed with NumPy. It needs NumPy, h5py, remfile and requests, and the C library
-built in c/build/ (or named by DELTAZIG_LIBRARY).
+the Haar transform, which are computed with NumPy. It needs NumPy, h5py, remfile, requests, zstandard and pytest
+(for the reference encoder and the ctypes declarations of the C tests), and the C library built in c/build/ (or named
+by DELTAZIG_LIBRARY).
 """
 
 import concurrent.futures
