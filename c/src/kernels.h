@@ -62,10 +62,10 @@ static inline void DZ_FN(haar_forward_level)(const DZ_UT *restrict a, DZ_UT *res
 /*
  * Section 5.1 on one row d of n >= 2 values, written to y. The high values of
  * each level go to their positions in y, and the low values to lo and next in
- * turn, each of n / 2 + 1 values.
+ * turn, each of n / 2 + 1 values. lo and next are not restrict, because C11
+ * (6.7.3.1) does not define the assignment of one restrict parameter to another.
  */
-static void DZ_FN(haar_forward)(const DZ_UT *restrict d, size_t n, DZ_UT *restrict y, DZ_UT *restrict lo,
-                                DZ_UT *restrict next) {
+static void DZ_FN(haar_forward)(const DZ_UT *restrict d, size_t n, DZ_UT *restrict y, DZ_UT *lo, DZ_UT *next) {
     size_t m = n / 2;
     DZ_FN(haar_forward_level)(d, lo, y + (n - m), n);
     for (n = n - m; n >= 2; n = n - m) {
@@ -208,11 +208,11 @@ static inline void DZ_FN(haar_inverse_level)(const DZ_UT *restrict low, const DZ
  * inverse of the time difference: target = previous + the inverse of y, or the
  * inverse of y alone if previous is NULL. sizes holds the number of positions
  * of each of the levels levels (levels >= 1). lo and next each hold
- * columns / 2 + 1 values.
+ * columns / 2 + 1 values, and are not restrict, as in haar_forward.
  */
 static void DZ_FN(haar_inverse_add)(const DZ_UT *restrict y, const size_t *sizes, int levels,
                                     const DZ_UT *restrict previous, DZ_UT *restrict target,
-                                    DZ_UT *restrict lo, DZ_UT *restrict next) {
+                                    DZ_UT *lo, DZ_UT *next) {
     lo[0] = y[0];
     for (int k = levels - 1; k >= 1; k--) {
         size_t n = sizes[k];

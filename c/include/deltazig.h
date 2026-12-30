@@ -115,7 +115,8 @@ int dz_inspect(const void *chunk, size_t chunk_size, dz_info *info);
 /*
  * Decodes a chunk into values, of decoded_size bytes. Returns DZ_OK or a
  * status code. Nothing is written to values before the header and the
- * directory have been checked. info may be NULL.
+ * directory have been checked. info may be NULL. chunk and values must not
+ * overlap.
  */
 int dz_decode(dz_context *context, const void *chunk, size_t chunk_size,
               void *values, size_t values_capacity, dz_info *info);
@@ -126,7 +127,7 @@ int dz_decode(dz_context *context, const void *chunk, size_t chunk_size,
  * the difference axis, and the values are written in C order, as an array of the
  * chunk's shape with row_count elements along that axis. Only the tiles that
  * hold those rows are decoded, and only their zstd frames are checked (SPEC.md
- * section 7).
+ * section 7). chunk and values must not overlap.
  *
  * Here and in dz_decode, the workspace holds the planes of a whole tile,
  * whatever row_count is, about four rows of values for the inverse transform
@@ -178,10 +179,11 @@ size_t dz_encoded_size_bound(uint8_t dtype, uint8_t ndim, const uint64_t *shape,
 /*
  * Encodes the values of a chunk of the given type and shape. The encoded
  * chunk is written to chunk, and its size to *chunk_size. A chunk_capacity of
- * dz_encoded_size_bound() is always enough. options may be NULL for the
- * defaults. Returns DZ_ERROR_ARGUMENT for a type, shape or axes that no chunk can
- * have (SPEC.md section 7, conditions 3, 5 and 6), and DZ_ERROR_SIZE_LIMIT for
- * a chunk whose sizes do not fit in size_t.
+ * dz_encoded_size_bound() is always enough. values and chunk must not overlap,
+ * because the header is written before the values are read. options may be
+ * NULL for the defaults. Returns DZ_ERROR_ARGUMENT for a type, shape or axes
+ * that no chunk can have (SPEC.md section 7, conditions 3, 5 and 6), and
+ * DZ_ERROR_SIZE_LIMIT for a chunk whose sizes do not fit in size_t.
  */
 int dz_encode(dz_context *context, const void *values, uint8_t dtype, uint8_t ndim,
               const uint64_t *shape, const dz_encode_options *options,
