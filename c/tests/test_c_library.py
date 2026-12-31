@@ -642,6 +642,17 @@ def test_predictor_is_left_out_if_it_does_not_help(context):
     assert c_encode(context, array, predictor=-1) == c_encode(context, array)
 
 
+def test_ranks_are_judged_on_rows_from_the_whole_chunk(context):
+    """Only the middle 2048 of 60,000 rows skip values, so ranks would shorten the chunk by 1.3%, less than the 1.5% they need."""
+    rng = np.random.default_rng(32)
+    array = rng.normal(0, 30, size=(60_000, 4)).round().astype(np.int64).clip(-120, 120)
+    values_with_gaps = 1000 + np.cumsum(rng.integers(1, 6, size=241))
+    middle = slice(28_976, 31_024)
+    array[middle] = values_with_gaps[array[middle] + 120]
+    chunk = c_encode(context, array.astype(np.int16), value_map=-1)
+    assert ref.parse_header(chunk).value_map == 0
+
+
 def test_sections_keep_the_size_bound(context):
     """Uniform noise in a short chunk, for which the sections would exceed dz_encoded_size_bound, is encoded without them."""
     array = np.random.default_rng(23).integers(-(2**15), 2**15, size=(64, 100), dtype=np.int16)

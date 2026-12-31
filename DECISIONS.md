@@ -129,13 +129,26 @@ When the rule gives s = 0 for the first tile of a chunk, the trial of the split 
 
 The ratio rose on 17 chunks, by 3% to 43%, and is the same on allen-vc-715093703-ap. Every chunk decoded at least 1.25 times as fast as with pcodec, and encoded at least 1.5 times as fast. Encoding takes about 5 times as long as before this change, because the encoder computes covariances and tries a value map on every chunk. On all segments of the 62 recordings of the shared benchmark, with the ratios of pcodec 12 taken from its published results, the harmonic mean ratio is 3.085, against 2.652 before, 2.954 with value maps and no predictor, and 2.744 for pcodec 12. No segment has a lower ratio than before. Nine recordings have a lower ratio than with pcodec 12: allen-vc-715093703-ap, which was re-referenced before storage, by 4.1%, and eight others by 1.7% at most. Four of these are wideband recordings of other probes, two are single channels, one is an LF-band recording, and one has 64 channels.
 
+On one Apple M1 Pro, with libzstd 1.6.0 and one thread, up to four chunks of one second were timed from each of 29 Neuropixels AP-band recordings, among them 15 of the 18 above. These are medians over the recordings, and the harmonic mean of their ratios.
+
+| | Harmonic mean ratio | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|---|
+| Before this change | 3.205 | 2512 | 1623 |
+| Default options | 3.474 | 1251 | 238 |
+| Value maps without a predictor | 3.238 | 1955 | 860 |
+| pcodec, level 12 | 3.163 | 762 | 141 |
+
+Every recording decoded at 1.18 to 2.35 times the speed of pcodec 12, and encoded at 1.23 to 2.67 times. The change costs more speed there than on the Xeon: in the median, a recording decoded at 52% of the speed before the change, and encoding took nearly 7 times as long.
+
 The shared signals are used on 10 of the 18 chunks. Without them, the harmonic mean ratio is 3.115, and the ratio of each of these chunks is 0.7% to 12% lower. If signals and S = 32 are used wherever they save anything, the harmonic mean ratio is 3.176, and the five chunks of 14-bit probes on which this raises the ratio, by 0.05% to 0.5%, decode 16% to 20% slower. The encoder therefore requires each to save about 0.25%. The scripts of these measurements are not in this repository or in the shared benchmark, and nobody else has rerun them, so by the rules of `AGENTS.md` they do not count as findings yet.
+
+In a chunk of 12,000 rows or more, the encoder judges ranks on 4096 rows, which it takes from four places in the chunk. The middle 4096 rows alone, which were used in the timing on the M1 Pro, gave an estimate of 2.1% on one chunk of ucl-al036-20200805-ap, a 14-bit recording with a large slow signal, on which ranks save 0.8%. With rows from four places, the estimate is 0.9%, so the chunk has no ranks. With its 384 columns and the default predictor, it decodes on the Xeon at 1.26 times the speed of pcodec 12, against 0.95 times with ranks.
 
 **Reason.** The columns that a probe converts at the same time share noise, which neither the time difference nor the Haar transform removes. Values that were rescaled before they were stored, and the codes of converters that skip values, leave gaps, on which a predictor would spend bits. The taps are given for each slot and not for each column so that the columns of a slot can be decoded in parallel. Weights and taps are stored in each chunk, so that no state is shared between chunks.
 
 **Rejected.** Ranks as the only value map, because the step map decodes faster on rescaled recordings at nearly the same ratio. On the two chunks that use it, ranks gave a ratio 1.7% lower and 2.0% higher, and decoded 28% and 13% slower. A step map as the only one, because the gaps of some converters do not lie on a grid. Weights that a decoder adapts from the values it has decoded, because errors of rounding would have to be equal on every machine. Requiring that equal input gives equal bytes on every build, because the weights are fitted in floating point.
 
-**Not measured.** The threshold of 1.5% for ranks was measured on a prototype only. The estimate of the length assumes normally distributed residuals, and how far it is from the actual length was not measured. The speed on Apple silicon and the effect of prediction on LFP of probes other than Neuropixels, on which a prototype gave ratios 1% to 6% lower than modes 0 and 1, so that mode 2 is compared with them for each chunk.
+**Not measured.** The threshold of 1.5% for ranks was measured on a prototype only. The estimate of the length assumes normally distributed residuals, and how far it is from the actual length was not measured. The effect of prediction on LFP of probes other than Neuropixels, on which a prototype gave ratios 1% to 6% lower than modes 0 and 1, so that mode 2 is compared with them for each chunk.
 
 ## Choices of the encoder for few columns (December 30, 2026)
 
@@ -160,7 +173,7 @@ With 192 columns, a choice between S = 24 and 32 raised the harmonic mean ratio 
 
 **Rejected.** Mode 2 for the 12-bit recordings with 64 to 95 columns, whose ratio it would raise, because some of them would then decode more slowly than with pcodec 12. Modes 0 and 1 for the 14-bit recordings with 64 to 95 columns, because their ratio would fall below that of pcodec 12 on five of the six. With 64 columns they decode at about the speed of pcodec 12, from 11% slower to 5% faster.
 
-**Not measured.** The speed of these choices on Apple silicon, on which the thresholds may have to change.
+**On an Apple M1 Pro**, nine recordings, three of them with 14 bits, decoded at these speeds relative to pcodec 12: 0.96 to 3.41 with 64 columns, 1.02 to 3.73 with 80, 1.06 to 1.52 with 96, and 1.05 to 1.59 with 112. With 64 columns, two of the 14-bit recordings are slower than pcodec 12, at 0.96 and 0.99 times its speed, and have a ratio 4.2% and 2.1% higher.
 
 ## Value maps and prediction for uint16 (December 30, 2026)
 
@@ -178,7 +191,7 @@ With 192 columns, a choice between S = 24 and 32 raised the harmonic mean ratio 
 
 **Reason.** Prediction computes each value from earlier ones, so damage spreads within a tile. A checksum of the values also detects a decoder that computes wrong values, which a checksum of the encoded bytes cannot. With one checksum for each tile, a reader that decodes some tiles can verify them. The header is in the hash because a change of the element type or of the difference axis can leave the bytes of the values as they are.
 
-**Cost** (the 18 chunks of "Value maps and prediction", on the same Xeon). Decoding took 6.0% longer in the median (3.6% to 10.6%), encoding 1.9% longer, and a chunk was 4 bytes longer for each tile of 1.5 MB. The cost on Apple silicon has not been measured.
+**Cost** (the 18 chunks of "Value maps and prediction", on the same Xeon). Decoding took 6.0% longer in the median (3.6% to 10.6%), encoding 1.9% longer, and a chunk was 4 bytes longer for each tile of 1.5 MB. On an Apple M1 Pro, decoding took 3.9% longer in the median of 29 recordings, and 3.2% to 4.1% with 64 to 112 columns.
 
 **Rejected.** XXH64, which hashed 11.6 GB/s on a cloud Intel Xeon, against 20.9 GB/s for XXH3. CRC32C, which needs an instruction that WebAssembly does not have to be fast. A checksum of the whole chunk, which cannot be verified when some tiles are decoded. Leaving checksums to the containers, which have them for the encoded bytes only. XXH3 is a longer algorithm than either, but its author publishes a specification, and it has libraries for C, Python, Rust, Go, Java and JavaScript, so an author of a decoder does not have to write it.
 
@@ -254,7 +267,7 @@ With 192 columns, a choice between S = 24 and 32 raised the harmonic mean ratio 
 
 **Measurements** (up to 16 chunks from each of 19 excerpts of elevation, satellite images and climate data, with libzstd 1.5.7). With weights for each column only, the harmonic mean ratio is 2.148, and it is 2.265 with the choice. The ratio rose in 16 of the 19 excerpts, by 6.5% in the median of all 19 and by up to 28% (500 hPa geopotential of ERA5), and fell in none. That of pcodec 1.1.0 at level 12, in the better of two orders of the values, is 2.250, and deltazig has the higher ratio in 11 excerpts. Before the value maps and the prediction, the harmonic mean was 2.143.
 
-**The cost is decoding speed.** On the first chunk of each excerpt, on one thread of a cloud Intel Xeon, deltazig decoded at 0.50 to 0.91 times the speed of pcodec 12 on ten of the 19, and at 1.01 to 1.71 times on the others. Without mode 2, it is slower on the same ten, at 0.59 to 0.95 times, because their tiles use a split.
+**The cost is decoding speed.** On the first chunk of each excerpt, on one thread of a cloud Intel Xeon, deltazig decoded at 0.50 to 0.91 times the speed of pcodec 12 on ten of the 19, and at 1.01 to 1.71 times on the others. Without mode 2, it is slower on the same ten, at 0.59 to 0.95 times, because their tiles use a split. On an Apple M1 Pro, nine are slower than pcodec 12, at 0.64 to 0.96 times its speed, and the others decode at 1.07 to 1.55 times. Without mode 2, four are slower there, at 0.86 to just under 1 times.
 
 In 324 chunk shapes of 512 to 3072 rows from the 18 Neuropixels recordings, one set of weights raised the ratio by 0.09% in the geometric mean, and lowered it by more than 0.2% in 6 of them, by 2.1% at most.
 

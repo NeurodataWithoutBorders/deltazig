@@ -1596,8 +1596,13 @@ static int compress_section(dz_context *context, const uint8_t *content, size_t 
 #define RANKS_LONG_CHUNK 12000
 /* Ranks are not tried if a chunk has fewer values than this for each entry of their tables, which would take more space than they save. */
 #define RANKS_VALUES_PER_ENTRY 2
-/* The largest number of rows for which the chunk is encoded with and without ranks. */
+/*
+ * In a long chunk, this many rows are encoded with and without ranks. They are
+ * taken from RANKS_TRIED_PARTS places, because slow changes of the values bring
+ * one stretch of rows onto codes that are not typical of the chunk.
+ */
 #define RANKS_TRIED_ROWS 4096
+#define RANKS_TRIED_PARTS 4
 
 /*
  * The weights of a predictor: a set for each column, and the shared signals if
@@ -1612,8 +1617,8 @@ static int encode_values(dz_context *context, const void *values, uint8_t dtype,
 
 /*
  * Whether the ranks whose codes ranges holds shorten the chunk enough, by
- * encoding its middle rows with and without them, with no
- * signals in the predictor, which take most of the time of the fit. weights is
+ * encoding a sample of its rows with and without them, with no signals in the
+ * predictor, which take most of the time of the fit. weights is
  * WEIGHTS_SHARED if the chunk has one set of weights. map_length is the length
  * of the frame of the section of the ranks. Returns 0 or 1, or a negative
  * status code.
@@ -1621,7 +1626,8 @@ static int encode_values(dz_context *context, const void *values, uint8_t dtype,
 static int ranks_shorten(const int16_t *x, size_t rows, size_t columns, const column_ranges *ranges, size_t map_length,
                          const dz_encode_options *options, enum weight_choice weights) {
     const size_t tried = rows < RANKS_LONG_CHUNK ? rows : RANKS_TRIED_ROWS;
-    const int16_t *middle = x + (rows - tried) / 2 * columns;
+    const size_t parts = tried < rows ? RANKS_TRIED_PARTS : 1;
+    const size_t part = tried / parts;
     const uint64_t shape[2] = {tried, columns};
     const enum weight_choice tried_weights = weights == WEIGHTS_SHARED ? WEIGHTS_SHARED : WEIGHTS_OF_COLUMNS;
     dz_encode_options plain = *options;
@@ -1631,20 +1637,27 @@ static int ranks_shorten(const int16_t *x, size_t rows, size_t columns, const co
     plain.value_map = DZ_VALUE_MAP_NONE;
     plain.checksum = 0;
     const size_t bound = dz_encoded_size_bound(DZ_INT16, 2, shape, 0, 0);
+    int16_t *sample = malloc(tried * columns * sizeof(int16_t));
     int16_t *codes = malloc(tried * columns * sizeof(int16_t));
     uint8_t *out = malloc(bound);
     dz_context *context = dz_context_create();
     size_t with = 0;
     size_t without = 0;
-    int status = codes == NULL || out == NULL || context == NULL ? DZ_ERROR_ALLOCATION : DZ_OK;
+    int status = sample == NULL || codes == NULL || out == NULL || context == NULL ? DZ_ERROR_ALLOCATION : DZ_OK;
     if (status == DZ_OK) {
-        apply_codes(ranges, middle, tried, columns, codes);
+        for (size_t p = 0; p < parts; p++) {
+            /* The middle rows of each of parts equal divisions of the chunk. */
+            const size_t first = p * (rows / parts) + (rows / parts - part) / 2;
+            memcpy(sample + p * part * columns, x + first * columns, part * columns * sizeof(int16_t));
+        }
+        apply_codes(ranges, sample, tried, columns, codes);
         status = encode_values(context, codes, DZ_INT16, 2, shape, &plain, tried_weights, out, bound, &with);
     }
     if (status == DZ_OK) {
-        status = encode_values(context, middle, DZ_INT16, 2, shape, &plain, tried_weights, out, bound, &without);
+        status = encode_values(context, sample, DZ_INT16, 2, shape, &plain, tried_weights, out, bound, &without);
     }
     dz_context_free(context);
+    free(sample);
     free(codes);
     free(out);
     if (status != DZ_OK) {
