@@ -564,11 +564,11 @@ def section_files(w, rng):
     for name, (columns, period, width, first, count, signals, shift) in shapes.items():
         share = 5 if shift == 0 else 3000
         predictor = random_predictor(rng, columns, period, width, first, count, signals=signals, shift=shift, share=share)
-        add(f"predict_{name}", f"mode 2, {columns} columns, S = {period}, W = {width}, F = {first}, K = {count}, G = {signals} and H = {shift}, tiles of 13, 13 and 4 rows", tall[:, :columns], block_rows=13, mode=2, predictor=predictor)
+        add(f"predict_{name}", f"mode 2, {columns} columns, S = {period}, W = {width}, F = {first}, K = {count}, Ks = {signals} and H = {shift}, tiles of 13, 13 and 4 rows", tall[:, :columns], block_rows=13, mode=2, predictor=predictor)
     add("predict_700_columns_2_signals", "mode 2 with two signals and 700 columns, S = 24, so more than 16 columns share a position in the slot period", wide, mode=2, predictor=random_predictor(rng, 700, 24, 2, 0, 6, signals=2, shift=9))
     for signals in (1, 2):
         large = random_predictor(rng, 48, 8, 2, 0, 3, weight=2**15 - 1, offset=2**31 - 1, mean=2**15 - 1, signals=signals, shift=14, share=2**15 - 1)
-        add(f"predict_extremes_{signals}_signals", f"the extreme values of int16 with G = {signals}, H = 14 and weights, shares and feedback of any size, so that sums wrap", extreme, block_rows=13, mode=2, predictor=large)
+        add(f"predict_extremes_{signals}_signals", f"the extreme values of int16 with Ks = {signals}, H = 14 and weights, shares and feedback of any size, so that sums wrap", extreme, block_rows=13, mode=2, predictor=large)
     ones = ref.Predictor(1, 1, 0, [[(0, 1)]], np.concatenate([np.zeros((2, 6)), [[0] * 4 + [1024] * 2]]), [0] * 6, [0] * 6, 2, 0, [low] * 6, [[low] * 8], [[low, low]])
     add("predict_signal_product_2_31", "shares, history weights and feedback of -32768 with values of -32768 and H = 0, so that sums of pairs of products are 2^31 and wrap", np.full((12, 6), low, dtype=np.int16), mode=2, predictor=ones)
 
@@ -664,9 +664,9 @@ def invalid_section_files(w, rng):
         ("predict_first_24", dict(first=24), "F is 24, and S is 24"),
         ("predict_no_taps", dict(count=0), "K is 0"),
         ("predict_17_taps", dict(count=17), "K is 17"),
-        ("predict_3_signals", dict(signals=3), "G is 3"),
+        ("predict_3_signals", dict(signals=3), "Ks is 3"),
         ("predict_shift_15", dict(signals=1, shift=15), "H is 15"),
-        ("predict_shift_without_signals", dict(shift=1), "H is 1, and G is 0"),
+        ("predict_shift_without_signals", dict(shift=1), "H is 1, and Ks is 0"),
     ]:
         bad(name, description, with_predictor, fields(**changes))
 
@@ -711,6 +711,9 @@ def invalid_section_files(w, rng):
     bad_frame("section_window_2_28", "the frame of a section has a window of 2^28 bytes", zstd_frame(content, single_segment=False, window_descriptor=18 << 3))
     bad_frame("section_content_size_wrong", "the frame of a section declares one byte more than it holds", zstd_frame(content, content_size=len(content) + 1))
     bad_frame("section_content_size_2_63", "the frame of a section declares a content of 2^63 bytes in a window of 2^10 bytes", zstd_frame(content, single_segment=False, window_descriptor=0, content_size=2**63, content_size_bytes=8))
+    for kind, chunk, held in [("ranks", with_ranks, ranks), ("step", with_step, step), ("predictor", with_predictor, content)]:
+        frame = zstd_frame(held, single_segment=False, window_descriptor=0, content_size=2**45, content_size_bytes=8)
+        w.add_invalid(f"section_content_size_2_45_{kind}", 11, f"the frame of the {kind} section declares a content of 2^45 bytes, more than the section can have", with_sections(chunk, frame))
     bad_frame("section_bad_checksum", "the frame of a section fails its content checksum", zstd_frame(content, checksum=True)[:-1] + bytes([zstd_frame(content, checksum=True)[-1] ^ 1]))
 
     # The conditions on the directory come before those on the sections, and those on the planes after them.

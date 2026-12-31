@@ -118,7 +118,7 @@ When the rule gives s = 0 for the first tile of a chunk, the trial of the split 
 
 **Chosen.** Three additions for int16 chunks, each optional for the encoder (`SPEC.md`, sections 5.2 to 5.4 and 6.1). Ranks replace each value by its position among the values that its column uses in the chunk. The step map replaces it by a multiple of the column's step. Mode 2 predicts each value from 1 to 16 values in nearby columns of the same row and of the 4 rows before it, and from up to two signals that many columns share, with weights for each column. A shared signal is a weighted sum of what the prediction left in the columns converted earlier, so a decoder computes it from values that it has decoded. The parameters are stored in one or two sections after the shape, named by header bytes 9 and 10, which were required to be 0 before this change. The bytes of a chunk without them do not change. Decoding uses integer arithmetic only. The encoder uses 8 terms by default: 8 taps, 7 taps and one signal, or 6 taps and two. The bytes of a chunk with a predictor may differ between builds. The version stays at 0.1, because no data has been written to archives.
 
-**Measurements.** One chunk of one second (30,000 × 384 values) from each of 18 Neuropixels AP-band recordings, six of them from probes with 14 bits, with the C library, zstd level 1, libzstd 1.5.7, and one thread of a cloud Intel Xeon, as the median of 5 passes in which the builds took turns. pcodec 1.1.0 at level 12 had the values of each channel together, and its times include the transpose.
+**Measurements.** One chunk of one second (30,000 × 384 values) from each of 18 Neuropixels AP-band recordings, six of them from probes with 14 bits, with the C library at commit c92330e, zstd level 1, libzstd 1.5.7, and one thread of a cloud Intel Xeon, as the median of 5 passes in which the builds took turns. "Before this change" is commit 3bea207. pcodec 1.1.0 at level 12 had the values of each channel together, and its times include the transpose.
 
 | | Harmonic mean ratio | Median decoding, MB/s | Median encoding, MB/s |
 |---|---|---|---|
@@ -127,9 +127,26 @@ When the rule gives s = 0 for the first tile of a chunk, the trial of the split 
 | Value maps without a predictor | 2.938 | 1364 | 440 |
 | pcodec, level 12 | 2.837 | 621 | 84 |
 
-The ratio rose on 17 chunks, by 3% to 43%, and is the same on allen-vc-715093703-ap. Every chunk decoded at least 1.25 times as fast as with pcodec, and encoded at least 1.5 times as fast. Encoding takes about 5 times as long as before this change, because the encoder computes covariances and tries a value map on every chunk. On all segments of the 62 recordings of the shared benchmark, with the ratios of pcodec 12 taken from its published results, the harmonic mean ratio is 3.085, against 2.652 before, 2.954 with value maps and no predictor, and 2.744 for pcodec 12. No segment has a lower ratio than before. Nine recordings have a lower ratio than with pcodec 12: allen-vc-715093703-ap, which was re-referenced before storage, by 4.1%, and eight others by 1.7% at most. Four of these are wideband recordings of other probes, two are single channels, one is an LF-band recording, and one has 64 channels.
+The ratio rose on 17 chunks, by 3% to 43%, and is the same on allen-vc-715093703-ap. Every chunk decoded at least 1.25 times as fast as with pcodec, and encoded at least 1.5 times as fast. Encoding takes about 5 times as long as before this change, because the encoder computes covariances and tries a value map on every chunk.
 
-On one Apple M1 Pro, with libzstd 1.6.0 and one thread, up to four chunks of one second were timed from each of 29 Neuropixels AP-band recordings, among them 15 of the 18 above. These are medians over the recordings, and the harmonic mean of their ratios.
+These are harmonic mean ratios on all segments of the 62 recordings that the shared benchmark had at its commit [c1e9562](https://github.com/rly/ephys-lossless-compression/tree/c1e9562), with the C library at commit b70c6a3 and libzstd 1.5.7. The ratios of pcodec 12 are those of the published results of the benchmark. The 32 recordings that were added to the benchmark later were not run.
+
+| Recordings | Before this change | Default options | Value maps without a predictor | pcodec, level 12 |
+|---|---|---|---|---|
+| Neuropixels 1.0 AP band (17) | 3.085 | 3.767 | 3.504 | 3.224 |
+| Neuropixels 2.0 AP band, 12-bit (4) | 3.433 | 3.791 | 3.436 | 3.335 |
+| Neuropixels 2.0 AP band, 14-bit, rescaled when saved (8) | 1.891 | 2.505 | 2.387 | 2.139 |
+| Other Neuropixels AP band (3) | 3.582 | 3.795 | 3.582 | 3.577 |
+| Neuropixels LF band (9) | 3.036 | 4.573 | 4.253 | 3.390 |
+| LFP, other probes (5) | 2.112 | 2.136 | 2.112 | 1.927 |
+| Wideband, other probes (8) | 2.155 | 2.175 | 2.154 | 2.174 |
+| Single channels (3) | 3.453 | 3.500 | 3.500 | 3.496 |
+| Processed before storage (5) | 2.897 | 2.943 | 2.897 | 2.848 |
+| All (62) | 2.652 | 3.085 | 2.954 | 2.744 |
+
+No segment has a lower ratio than before. Nine recordings have a lower ratio than with pcodec 12: allen-vc-715093703-ap, which was re-referenced before storage, by 4.1%, and eight others by 1.7% at most. Four of these are wideband recordings of other probes, two are single channels, one is an LF-band recording, and one has 64 channels.
+
+On one Apple M1 Pro, with the C library at commit c92330e, libzstd 1.6.0 and one thread, up to four chunks of one second were timed from each of 29 Neuropixels AP-band recordings, among them 15 of the 18 above. These are medians over the recordings, and the harmonic mean of their ratios.
 
 | | Harmonic mean ratio | Median decoding, MB/s | Median encoding, MB/s |
 |---|---|---|---|

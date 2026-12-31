@@ -326,10 +326,11 @@ def from_byte_planes(planes, shape, nbytes):
 # Section 6.3: the conditions on a zstd frame (RFC 8878, section 3.1.1).
 
 
-def decode_zstd_frame(data, expected_size, condition):
+def decode_zstd_frame(data, expected_size, condition, largest_size=None):
     """Check the conditions of section 6.3 on a zstd frame, and return its content.
 
     expected_size is the size of the content, or None for the frame of a section, whose content gives its own size.
+    A content of more than largest_size bytes, if it is given, is rejected before memory is allocated for it.
     Raises DecodeError with the given condition if a condition of section 6.3 does not hold.
     """
 
@@ -377,6 +378,8 @@ def decode_zstd_frame(data, expected_size, condition):
     position += content_size_size
     if expected_size is not None and content_size != expected_size:
         reject(f"the frame declares {content_size} bytes, and the plane has {expected_size}")
+    if largest_size is not None and content_size > largest_size:
+        reject(f"the frame declares {content_size} bytes, more than the limit of {largest_size}")
 
     if single_segment:
         window_size = content_size
@@ -802,11 +805,14 @@ def section_ranges(chunk, header):
     return ranges[0], ranges[1], position
 
 
-def check_section_size(content, header):
-    """The limit of the content of a step map (section 5.3) or a predictor (section 5.4)."""
-    limit = max(header.rows * header.columns * header.dtype.itemsize, SECTION_SIZE_FLOOR)
-    if len(content) > limit:
-        raise DecodeError(11, f"a section holds {len(content)} bytes, more than the limit of {limit}")
+def largest_section_size(header):
+    """D, the limit of the content of a step map (section 5.3) or a predictor (section 5.4)."""
+    return max(header.rows * header.columns * header.dtype.itemsize, SECTION_SIZE_FLOOR)
+
+
+def largest_ranks_size(header):
+    """The size of the content of ranks (section 5.2) if every table is as long as it can be: K_j is at most N, and K_j - 1 has 16 bits."""
+    return 2 * header.columns * (1 + min(header.rows, 2**16))
 
 
 def parse_sections(chunk, header):
@@ -815,13 +821,11 @@ def parse_sections(chunk, header):
     value_map = None
     predictor = None
     if map_range:
-        content = decode_zstd_frame(chunk[slice(*map_range)], None, 11)
-        if header.value_map == MAP_STEP:
-            check_section_size(content, header)
+        largest = largest_section_size(header) if header.value_map == MAP_STEP else largest_ranks_size(header)
+        content = decode_zstd_frame(chunk[slice(*map_range)], None, 11, largest)
         value_map = {MAP_RANKS: Ranks, MAP_STEP: Step}[header.value_map].from_content(content, header.rows, header.columns)
     if predictor_range:
-        content = decode_zstd_frame(chunk[slice(*predictor_range)], None, 11)
-        check_section_size(content, header)
+        content = decode_zstd_frame(chunk[slice(*predictor_range)], None, 11, largest_section_size(header))
         predictor = Predictor.from_content(content, header.columns)
     return value_map, predictor
 

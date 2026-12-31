@@ -123,7 +123,7 @@ The content of the value map section (section 6.1) is
 1. K_j − 1 for each column j = 0, ..., C − 1, as C unsigned 16-bit integers,
 2. the tables of columns 0 to C − 1, one after the other, as unsigned 16-bit integers. The first entry of a table is its first value, and each later entry is the difference from the previous value, modulo 2^16.
 
-K_j MUST be at most N. With E the sum of all K_j, the content is 2C + 2E bytes. The value of code c in column j is entry i of the table of column j, counted from 0, where
+K_j MUST be at most N. With E the sum of all K_j, the content is 2C + 2E bytes, which is at most 2C + 2C × min(N, 65,536). The value of code c in column j is entry i of the table of column j, counted from 0, where
 
 ```
 i = min((c + floor(K_j / 2)) mod 2^16, K_j − 1)
@@ -144,7 +144,7 @@ The content of the value map section is
 5. the positions of the exceptions, as X unsigned 64-bit integers in byte planes,
 6. the corrections of the exceptions, as X signed 8-bit integers,
 
-which is 12C + 8 + 9X bytes, and MUST be at most L bytes, where L is the decoded size of the chunk, or 65,536 if that is more. The value of code k in its column, with k read as signed, is
+which is 12C + 8 + 9X bytes, and MUST be at most D bytes, where D is the decoded size of the chunk, or 65,536 if that is more. The value of code k in its column, with k read as signed, is
 
 ```
 g = floor((a + 2^19) / 2^20)
@@ -169,31 +169,31 @@ The content of the predictor section (section 6.1) is
 | W, the slot width in columns | unsigned 16-bit | 1 | At least 1, and divides S |
 | F, the position of column 0 in the slot period | unsigned 16-bit | 1 | Less than S |
 | K, the number of taps | unsigned 16-bit | 1 | 1 to 16 |
-| G, the number of signals | unsigned 16-bit | 1 | 0 to 2 |
-| H, the shift of the signals | unsigned 16-bit | 1 | 0 to 14, and 0 if G is 0 |
+| Ks, the number of signals | unsigned 16-bit | 1 | 0 to 2 |
+| H, the shift of the signals | unsigned 16-bit | 1 | 0 to 14, and 0 if Ks is 0 |
 | Taps | pairs of δ, a signed 8-bit integer, and λ, an unsigned 8-bit integer | P × K, slot by slot | δ from −16 to 16, λ from 0 to 4 |
-| Weights | signed 16-bit, in byte planes | (K + G) × C: tap by tap, then signal by signal | |
+| Weights | signed 16-bit, in byte planes | (K + Ks) × C: tap by tap, then signal by signal | |
 | Offsets | signed 32-bit, in byte planes | C | |
 | Means | signed 16-bit, in byte planes | C | |
-| U, the share of each column in the signals | signed 16-bit, in byte planes | C, if G > 0 | |
-| V, the weights of the 8 earlier signals | signed 16-bit, in byte planes | S × 8, position by position, if G > 0 | |
-| Z, the feedback | signed 16-bit, in byte planes | S × G, position by position | |
+| U, the share of each column in the signals | signed 16-bit, in byte planes | C, if Ks > 0 | |
+| V, the weights of the 8 earlier signals | signed 16-bit, in byte planes | S × 8, position by position, if Ks > 0 | |
+| Z, the feedback | signed 16-bit, in byte planes | S × Ks, position by position | |
 
-where P = S / W is the number of slots. The content is 12 + 2PK + 2(K + G)C + 6C bytes, and 2C + 16S + 2SG bytes more if G > 0. It MUST be at most L bytes, the limit of section 5.3. The limits on S and on the content keep the memory and the time that a predictor takes in proportion to the values of the chunk, except in small chunks, and a decoder can check the limit on the content from the size that the frame declares, before it allocates memory for it. Column j is at position s = (j + F) mod S of period floor((j + F) / S), and in slot floor(s / W). For a whole row of a Neuropixels 1.0 probe, S is 24, W is 2 and F is 0. For Neuropixels 2.0, S is 32. F is not 0 when the first column of a chunk is not the first column of a slot period.
+where P = S / W is the number of slots. The content is 12 + 2PK + 2(K + Ks)C + 6C bytes, and 2C + 16S + 2S × Ks bytes more if Ks > 0. It MUST be at most D bytes, the limit of section 5.3. The limits on S and on the content keep the memory and the time that a predictor takes in proportion to the values of the chunk, except in small chunks, and a decoder can check the limit on the content from the size that the frame declares, before it allocates memory for it. Column j is at position s = (j + F) mod S of period floor((j + F) / S), and in slot floor(s / W). For a whole row of a Neuropixels 1.0 probe, S is 24, W is 2 and F is 0. For Neuropixels 2.0, S is 32. F is not 0 when the first column of a chunk is not the first column of a slot period.
 
-For every column j and every tap of its slot with λ = 0, column j + δ MUST be outside the chunk or in an earlier slot than column j. If G is 2, the weight of signal 1 MUST be 0 for every column of periods 0 to 3, because that signal is computed from these columns.
+For every column j and every tap of its slot with λ = 0, column j + δ MUST be outside the chunk or in an earlier slot than column j. If Ks is 2, the weight of signal 1 MUST be 0 for every column of periods 0 to 3, because that signal is computed from these columns.
 
 With x the values of the tile, or their codes if the chunk has a value map, the prediction p of x[r][j] is
 
 ```
 A = offset[j] + sum over k < K of weight[k][j] × x[r − λ_k][j + δ_k]
-              + sum over g < G of weight[K + g][j] × signal_g    modulo 2^32, read as signed
+              + sum over g < Ks of weight[K + g][j] × signal_g    modulo 2^32, read as signed
 p = sat(A >> 10)
 ```
 
 where (δ_k, λ_k) is tap k of the slot of column j, x is read as signed, A >> 10 is an arithmetic shift of the 32-bit value, and sat(v) = min(max(v, −32768), 32767). If r − λ_k is less than 0, mean[j + δ_k] takes the place of x[r − λ_k][j + δ_k], so that every tile can be decoded alone. A term whose column j + δ_k is less than 0 or at least C is 0. Then y[r][j] = x[r][j] − p, modulo 2^16.
 
-If G > 0, a decoder keeps the last 8 values of the **shared signal**, M_1 (the latest) to M_8, which are 0 at the start of every tile. The shared signal has a value for each position of each row, whether or not the chunk has a column there, and in a row the positions follow each other in increasing order. With h = 2^(H − 1), or 0 if H is 0, and y read as signed, the signals at position s of row r are
+If Ks > 0, a decoder keeps the last 8 values of the **shared signal**, M_1 (the latest) to M_8, which are 0 at the start of every tile. The shared signal has a value for each position of each row, whether or not the chunk has a column there, and in a row the positions follow each other in increasing order. With h = 2^(H − 1), or 0 if H is 0, and y read as signed, the signals at position s of row r are
 
 ```
 signal_0 = sat((sum over i from 1 to 8 of V[s][i − 1] × M_i + 2^13) >> 14)
@@ -203,12 +203,12 @@ signal_1 = sat((sum over the columns j at position s in periods 0 to 3 of U[j] �
 and after the columns at position s have been computed, the next value of the shared signal is
 
 ```
-sat((sum over the columns j at position s of U[j] × y[r][j] + sum over g < G of Z[s][g] × signal_g + h) >> H)
+sat((sum over the columns j at position s of U[j] × y[r][j] + sum over g < Ks of Z[s][g] × signal_g + h) >> H)
 ```
 
 Each sum is taken modulo 2^32 and read as signed before its shift. signal_0 is the shared signal as predicted from its earlier values, and signal_1 what the first columns at the position show of it. U × y measures the part of the noise that the prediction missed, and the feedback adds the part that the signals removed. An encoder uses Z[s][g] = the sum over the columns j at position s of U[j] × weight[K + g][j] / 1024, rounded.
 
-A decoder computes the rows in order, and within a row the positions in increasing order, with x[r][j] = y[r][j] + p. The columns at one position can be computed in parallel, and if G is 0, also those of one slot. The sums wrap, and p and the signals are limited to the range of int16, so any weights and any y give a defined result, also in a damaged chunk.
+A decoder computes the rows in order, and within a row the positions in increasing order, with x[r][j] = y[r][j] + p. The columns at one position can be computed in parallel, and if Ks is 0, also those of one slot. The sums wrap, and p and the signals are limited to the range of int16, so any weights and any y give a defined result, also in a damaged chunk.
 
 ## 6. Byte layout
 
@@ -394,7 +394,8 @@ The reference decoder, `reference/deltazig_reference.py`, is written in Python w
 2. **Float data.** The format covers integers only. Two mappings of float32 values to integers are lossless, and they suit two kinds of data. Many float32 recordings hold integer codes of a converter multiplied by a gain, for example samples stored in volts. Their values lie on a grid of the gain's step, as do the rescaled integer values of section 5.3, so the codes could be recovered and the values recomputed exactly as float32(c × s), with a correction for each value that differs. That recomputation is exact on every platform only with IEEE 754 multiplication rounded to nearest, without fused multiply-add or the reassociation that compilers allow for speed. pcodec has a mode for such data (FloatMult, in version 1.1.0). Values that come out of filtering or resampling lie on no grid, and the bits of their mantissas are close to random. The bits of each value can be mapped one to one to an integer that orders as the float does, by inverting the bits other than the sign bit of negative values and reading the result as a signed integer. Time differences of those integers are small while the values stay within one power of two, and the byte planes of the sign and the exponent can be compressed, but no lossless codec can compress the low bytes of the mantissa much. Whether the format should define either mapping, or leave float data to a separate codec, is open.
 3. **Limits.** Section 4 limits a tile to 2^27 elements, but a chunk may still have any number of rows. Whether to also fix a maximum size of a chunk in the format itself, so that every decoder can accept every valid chunk.
 4. **Stored configuration.** The layout of the HDF5 cd_values (the encoder's choices, the element type and the chunk shape, section 9) and of the Zarr codec's configuration in zarr.json. Both are stored in every file, so their layout is part of the format. Section 9 proposes a layout, with these points open: cd_values are unsigned, so negative zstd levels would need an offset or two's complement. Whether the layout needs a revision number is also open.
-5. **Encoding with a predictor.** Section 8 fits the predictor to every chunk, which takes most of the time of encoding. Whether the taps, or the whole predictor, can be fitted once for a recording and passed to the encoder without lowering the ratio has not been measured. The thresholds of section 8 for mode 2 (2%, 3% with one set of weights for all columns, and 6.25 bits in chunks of 64 to 95 columns), and whether to fit a predictor to LFP and to probes other than Neuropixels by default, are open as well: on LFP of other probes, the prototype of mode 2 gave ratios 1% to 6% lower than modes 0 and 1 (`DECISIONS.md`, "Value maps and prediction").
-6. **Corrupted zstd frames.** Condition 12 requires a decoder to reject an invalid zstd frame, but libzstd does not detect every corruption of a frame that has no checksum, and its versions differ. In the C library's tests, on mutated test files, libzstd 1.5.5 and 1.6.0 each accepted a corrupted frame that the other rejected, and they decoded another corrupted frame to different bytes without reporting an error. RFC 8878 does not allow a match offset larger than the frame's Window_Size, but libzstd 1.6.0 accepts such a frame when it decodes the frame in one call into a buffer that holds the whole plane, as the C library and the reference decoder do, while its streaming decompression rejects the same frame. A decoder that keeps only a window of Window_Size bytes therefore rejects frames that these two decoders accept. Two decoders that use different versions of libzstd can therefore disagree on whether a corrupted chunk is valid and on its values. Whether condition 12, and condition 11 for the frames of the sections, should be limited to what a decoder can check for itself (the conditions of section 6.3, the checksum and the decoded length) is open. In a chunk with the checksums of section 6.2, decoders that disagree on such a frame still return no wrong values, except with a probability of about 1 in 2^32.
-7. **Haar axes and trials.** The separable Haar transform along several axes has been measured on excerpts of eight datasets only (DECISIONS.md). Whether version 1.0 keeps it, or allows at most one Haar axis, should be decided after a benchmark on more imaging and geospatial data. The trial of section 8 compares modes only. Whether an encoder should also try a chunk with no difference axis, and whether a chunk with no difference axis should be divided into tiles, is open as well.
-8. **A value map with one table for all columns.** Deferred to a minor version after 1.0, which section 6.1 allows. The ranks of section 5.2 have a table for each column, which takes too much space in an image. A list of the distinct values of the whole chunk, stored once, would take less, and made excerpts of satellite images shorter in a prototype that computed the sizes. It cannot replace the ranks, because the values that one channel leaves unused are used by others. A decoder of version 1.0 would reject the chunks that use it, and decode all others.
+5. **Other tile codings.** A tile is coded only as byte planes. A coder that models the values directly, such as the adaptive range coder of [muxpred](https://github.com/rly/muxpred), would need a directory entry of another form. muxpred compressed the Neuropixels AP band 9% better than this format in the benchmark before mode 2 was added, but most of that gain comes from its prediction across channels, and the gain of its coder alone has not been measured.
+6. **Encoding with a predictor.** Section 8 fits the predictor to every chunk, which takes most of the time of encoding. Whether the taps, or the whole predictor, can be fitted once for a recording and passed to the encoder without lowering the ratio has not been measured. The thresholds of section 8 for mode 2 (2%, 3% with one set of weights for all columns, and 6.25 bits in chunks of 64 to 95 columns), and whether to fit a predictor to LFP and to probes other than Neuropixels by default, are open as well: on LFP of other probes, the prototype of mode 2 gave ratios 1% to 6% lower than modes 0 and 1 (`DECISIONS.md`, "Value maps and prediction").
+7. **Corrupted zstd frames.** Condition 12 requires a decoder to reject an invalid zstd frame, but libzstd does not detect every corruption of a frame that has no checksum, and its versions differ. In the C library's tests, on mutated test files, libzstd 1.5.5 and 1.6.0 each accepted a corrupted frame that the other rejected, and they decoded another corrupted frame to different bytes without reporting an error. RFC 8878 does not allow a match offset larger than the frame's Window_Size, but libzstd 1.6.0 accepts such a frame when it decodes the frame in one call into a buffer that holds the whole plane, as the C library and the reference decoder do, while its streaming decompression rejects the same frame. A decoder that keeps only a window of Window_Size bytes therefore rejects frames that these two decoders accept. Two decoders that use different versions of libzstd can therefore disagree on whether a corrupted chunk is valid and on its values. Whether condition 12, and condition 11 for the frames of the sections, should be limited to what a decoder can check for itself (the conditions of section 6.3, the checksum and the decoded length) is open. In a chunk with the checksums of section 6.2, decoders that disagree on such a frame still return no wrong values, except with a probability of about 1 in 2^32.
+8. **Haar axes and trials.** The separable Haar transform along several axes has been measured on excerpts of eight datasets only (DECISIONS.md). Whether version 1.0 keeps it, or allows at most one Haar axis, should be decided after a benchmark on more imaging and geospatial data. The trial of section 8 compares modes only. Whether an encoder should also try a chunk with no difference axis, and whether a chunk with no difference axis should be divided into tiles, is open as well.
+9. **A value map with one table for all columns.** Deferred to a minor version after 1.0, which section 6.1 allows. The ranks of section 5.2 have a table for each column, which takes too much space in an image. A list of the distinct values of the whole chunk, stored once, would take less, and made excerpts of satellite images shorter in a prototype that computed the sizes. It cannot replace the ranks, because the values that one channel leaves unused are used by others. A decoder of version 1.0 would reject the chunks that use it, and decode all others.

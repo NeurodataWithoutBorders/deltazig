@@ -95,7 +95,7 @@ typedef struct predict_plan {
     size_t stride;     /* the values from one position to the next in the history */
     size_t pairs;      /* of the taps and the signals: see fill_plan */
     size_t tap_pairs;  /* the pairs of two taps, which come first */
-    unsigned signals;  /* G and H */
+    unsigned signals;  /* Ks and H */
     unsigned shift;
     int16_t *shares;   /* U for each cell */
     int16_t *signal_history;  /* V, SIGNAL_HISTORY values for each position */

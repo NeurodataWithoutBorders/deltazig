@@ -1280,67 +1280,67 @@
   },
   {
    "name": "predict_np1_1_signal",
-   "description": "mode 2, 120 columns, S = 24, W = 2, F = 0, K = 7, G = 1 and H = 8, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 120 columns, S = 24, W = 2, F = 0, K = 7, Ks = 1 and H = 8, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_np1_1_signal.dzig",
    "array": "valid/predict_np1_1_signal.npy"
   },
   {
    "name": "predict_np1_2_signals",
-   "description": "mode 2, 120 columns, S = 24, W = 2, F = 0, K = 6, G = 2 and H = 8, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 120 columns, S = 24, W = 2, F = 0, K = 6, Ks = 2 and H = 8, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_np1_2_signals.dzig",
    "array": "valid/predict_np1_2_signals.npy"
   },
   {
    "name": "predict_np2_2_signals",
-   "description": "mode 2, 160 columns, S = 32, W = 2, F = 0, K = 6, G = 2 and H = 8, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 160 columns, S = 32, W = 2, F = 0, K = 6, Ks = 2 and H = 8, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_np2_2_signals.dzig",
    "array": "valid/predict_np2_2_signals.npy"
   },
   {
    "name": "predict_1_signal_8_taps",
-   "description": "mode 2, 41 columns, S = 24, W = 2, F = 16, K = 8, G = 1 and H = 7, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 41 columns, S = 24, W = 2, F = 16, K = 8, Ks = 1 and H = 7, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_1_signal_8_taps.dzig",
    "array": "valid/predict_1_signal_8_taps.npy"
   },
   {
    "name": "predict_2_signals_first_16_of_24",
-   "description": "mode 2, 137 columns, S = 24, W = 2, F = 16, K = 3, G = 2 and H = 9, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 137 columns, S = 24, W = 2, F = 16, K = 3, Ks = 2 and H = 9, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_2_signals_first_16_of_24.dzig",
    "array": "valid/predict_2_signals_first_16_of_24.npy"
   },
   {
    "name": "predict_2_signals_16_taps",
-   "description": "mode 2, 45 columns, S = 8, W = 2, F = 5, K = 16, G = 2 and H = 6, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 45 columns, S = 8, W = 2, F = 5, K = 16, Ks = 2 and H = 6, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_2_signals_16_taps.dzig",
    "array": "valid/predict_2_signals_16_taps.npy"
   },
   {
    "name": "predict_signal_period_1",
-   "description": "mode 2, 37 columns, S = 1, W = 1, F = 0, K = 1, G = 2 and H = 9, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 37 columns, S = 1, W = 1, F = 0, K = 1, Ks = 2 and H = 9, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_signal_period_1.dzig",
    "array": "valid/predict_signal_period_1.npy"
   },
   {
    "name": "predict_signal_period_3",
-   "description": "mode 2, 100 columns, S = 3, W = 1, F = 2, K = 3, G = 2 and H = 8, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 100 columns, S = 3, W = 1, F = 2, K = 3, Ks = 2 and H = 8, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_signal_period_3.dzig",
    "array": "valid/predict_signal_period_3.npy"
   },
   {
    "name": "predict_signal_columns_of_one_period",
-   "description": "mode 2, 24 columns, S = 24, W = 2, F = 3, K = 2, G = 2 and H = 5, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 24 columns, S = 24, W = 2, F = 3, K = 2, Ks = 2 and H = 5, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_signal_columns_of_one_period.dzig",
    "array": "valid/predict_signal_columns_of_one_period.npy"
   },
   {
    "name": "predict_signal_shift_0",
-   "description": "mode 2, 40 columns, S = 8, W = 2, F = 0, K = 2, G = 2 and H = 0, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 40 columns, S = 8, W = 2, F = 0, K = 2, Ks = 2 and H = 0, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_signal_shift_0.dzig",
    "array": "valid/predict_signal_shift_0.npy"
   },
   {
    "name": "predict_signal_shift_14",
-   "description": "mode 2, 40 columns, S = 8, W = 2, F = 0, K = 3, G = 1 and H = 14, tiles of 13, 13 and 4 rows",
+   "description": "mode 2, 40 columns, S = 8, W = 2, F = 0, K = 3, Ks = 1 and H = 14, tiles of 13, 13 and 4 rows",
    "chunk": "valid/predict_signal_shift_14.dzig",
    "array": "valid/predict_signal_shift_14.npy"
   },
@@ -1352,13 +1352,13 @@
   },
   {
    "name": "predict_extremes_1_signals",
-   "description": "the extreme values of int16 with G = 1, H = 14 and weights, shares and feedback of any size, so that sums wrap",
+   "description": "the extreme values of int16 with Ks = 1, H = 14 and weights, shares and feedback of any size, so that sums wrap",
    "chunk": "valid/predict_extremes_1_signals.dzig",
    "array": "valid/predict_extremes_1_signals.npy"
   },
   {
    "name": "predict_extremes_2_signals",
-   "description": "the extreme values of int16 with G = 2, H = 14 and weights, shares and feedback of any size, so that sums wrap",
+   "description": "the extreme values of int16 with Ks = 2, H = 14 and weights, shares and feedback of any size, so that sums wrap",
    "chunk": "valid/predict_extremes_2_signals.dzig",
    "array": "valid/predict_extremes_2_signals.npy"
   },
@@ -2189,7 +2189,7 @@
   {
    "name": "predict_3_signals",
    "condition": 11,
-   "description": "G is 3",
+   "description": "Ks is 3",
    "chunk": "invalid/predict_3_signals.dzig"
   },
   {
@@ -2201,7 +2201,7 @@
   {
    "name": "predict_shift_without_signals",
    "condition": 11,
-   "description": "H is 1, and G is 0",
+   "description": "H is 1, and Ks is 0",
    "chunk": "invalid/predict_shift_without_signals.dzig"
   },
   {
@@ -2335,6 +2335,24 @@
    "condition": 11,
    "description": "the frame of a section declares a content of 2^63 bytes in a window of 2^10 bytes",
    "chunk": "invalid/section_content_size_2_63.dzig"
+  },
+  {
+   "name": "section_content_size_2_45_ranks",
+   "condition": 11,
+   "description": "the frame of the ranks section declares a content of 2^45 bytes, more than the section can have",
+   "chunk": "invalid/section_content_size_2_45_ranks.dzig"
+  },
+  {
+   "name": "section_content_size_2_45_step",
+   "condition": 11,
+   "description": "the frame of the step section declares a content of 2^45 bytes, more than the section can have",
+   "chunk": "invalid/section_content_size_2_45_step.dzig"
+  },
+  {
+   "name": "section_content_size_2_45_predictor",
+   "condition": 11,
+   "description": "the frame of the predictor section declares a content of 2^45 bytes, more than the section can have",
+   "chunk": "invalid/section_content_size_2_45_predictor.dzig"
   },
   {
    "name": "section_bad_checksum",
