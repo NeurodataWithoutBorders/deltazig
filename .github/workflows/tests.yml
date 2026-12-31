@@ -107,9 +107,11 @@ jobs:
         # Docker 29.4.2 of the ubuntu-26.04 runner image blocks socketcall(2), through which 32-bit glibc makes every
         # network call, so the container runs without seccomp (actions/runner-images#14790).
         # TODO: remove --security-opt once the runner image has Docker 29.4.3 or later.
+        # NumPy 1.24.2 of Debian bookworm on i386 divides int32 arrays by a small integer wrongly with its AVX-512 code
+        # (np.arange(48, dtype=np.int32) // 2), so the tests would fail on the runners whose processor has AVX-512.
         run: |
           make -C c clean
-          docker run --rm --platform linux/386 --security-opt seccomp=unconfined -v "$PWD:/src" -w /src debian:bookworm bash -c '
+          docker run --rm --platform linux/386 --security-opt seccomp=unconfined -e NPY_DISABLE_CPU_FEATURES="AVX512F AVX512_SKX" -v "$PWD:/src" -w /src debian:bookworm bash -c '
             apt-get update -qq &&
             apt-get install -y -qq gcc make pkg-config libzstd-dev python3-numpy python3-zstandard python3-xxhash python3-pytest >/dev/null &&
             make -C c test PYTHON=python3 &&
