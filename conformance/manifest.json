@@ -1127,6 +1127,324 @@
    "description": "a chunk of 32 dimensions, of shape (3, 2, 1, ..., 1, 8), with no difference axis and every axis a Haar axis",
    "chunk": "valid/axes_ndim_32_no_delta.dzig",
    "array": "valid/axes_ndim_32_no_delta.npy"
+  },
+  {
+   "name": "ranks",
+   "description": "ranks of a chunk whose columns use about a third of the values in their ranges, tiles in modes 0, 1 and 0",
+   "chunk": "valid/ranks.dzig",
+   "array": "valid/ranks.npy"
+  },
+  {
+   "name": "ranks_channels_time",
+   "description": "ranks of a chunk of shape (13, 90) with delta_axis 1",
+   "chunk": "valid/ranks_channels_time.dzig",
+   "array": "valid/ranks_channels_time.npy"
+  },
+  {
+   "name": "ranks_65536_values",
+   "description": "ranks of a column that holds every value of int16 once, so K - 1 is 65535",
+   "chunk": "valid/ranks_65536_values.dzig",
+   "array": "valid/ranks_65536_values.npy"
+  },
+  {
+   "name": "ranks_codes_outside_table",
+   "description": "tables of 1 to 7 values, one of them not in increasing order, with codes before the first and after the last entry",
+   "chunk": "valid/ranks_codes_outside_table.dzig",
+   "array": "valid/ranks_codes_outside_table.npy"
+  },
+  {
+   "name": "step",
+   "description": "a step of about 12.02 for each column, with halves rounded away from zero and no exception",
+   "chunk": "valid/step.dzig",
+   "array": "valid/step.npy"
+  },
+  {
+   "name": "step_exceptions",
+   "description": "the same with five exceptions, the first at position 0, the last at the last position",
+   "chunk": "valid/step_exceptions.dzig",
+   "array": "valid/step_exceptions.npy"
+  },
+  {
+   "name": "step_exceptions_middle_axis",
+   "description": "exceptions in a chunk of shape (2, 90, 6) with delta_axis 1",
+   "chunk": "valid/step_exceptions_middle_axis.dzig",
+   "array": "valid/step_exceptions_middle_axis.npy"
+  },
+  {
+   "name": "step_extremes",
+   "description": "steps, offsets and rounding terms at the limits of 32 bits and at the halves that divide g from d, and corrections of -128 and 127, so that sums wrap",
+   "chunk": "valid/step_extremes.dzig",
+   "array": "valid/step_extremes.npy"
+  },
+  {
+   "name": "predict_np1",
+   "description": "mode 2, 48 columns, S = 24, W = 2, F = 0 and K = 8, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_np1.dzig",
+   "array": "valid/predict_np1.npy"
+  },
+  {
+   "name": "predict_np2",
+   "description": "mode 2, 48 columns, S = 32, W = 2, F = 0 and K = 8, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_np2.dzig",
+   "array": "valid/predict_np2.npy"
+  },
+  {
+   "name": "predict_first_16_of_24",
+   "description": "mode 2, 41 columns, S = 24, W = 2, F = 16 and K = 8, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_first_16_of_24.dzig",
+   "array": "valid/predict_first_16_of_24.npy"
+  },
+  {
+   "name": "predict_one_tap",
+   "description": "mode 2, 48 columns, S = 24, W = 2, F = 0 and K = 1, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_one_tap.dzig",
+   "array": "valid/predict_one_tap.npy"
+  },
+  {
+   "name": "predict_16_taps",
+   "description": "mode 2, 45 columns, S = 24, W = 2, F = 7 and K = 16, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_16_taps.dzig",
+   "array": "valid/predict_16_taps.npy"
+  },
+  {
+   "name": "predict_period_1",
+   "description": "mode 2, 37 columns, S = 1, W = 1, F = 0 and K = 3, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_period_1.dzig",
+   "array": "valid/predict_period_1.npy"
+  },
+  {
+   "name": "predict_period_7",
+   "description": "mode 2, 37 columns, S = 7, W = 1, F = 3 and K = 5, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_period_7.dzig",
+   "array": "valid/predict_period_7.npy"
+  },
+  {
+   "name": "predict_one_column",
+   "description": "mode 2, 1 columns, S = 1, W = 1, F = 0 and K = 2, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_one_column.dzig",
+   "array": "valid/predict_one_column.npy"
+  },
+  {
+   "name": "predict_700_columns",
+   "description": "mode 2, 700 columns, S = 24, so more than 16 columns share a position in the slot period",
+   "chunk": "valid/predict_700_columns.dzig",
+   "array": "valid/predict_700_columns.npy"
+  },
+  {
+   "name": "predict_period_256",
+   "description": "mode 2, 300 columns, S = 256, W = 4 and F = 250, so that the columns are in three periods",
+   "chunk": "valid/predict_period_256.dzig",
+   "array": "valid/predict_period_256.npy"
+  },
+  {
+   "name": "predict_short_tiles",
+   "description": "mode 2 in tiles of 3 rows, fewer than the largest lag of 4",
+   "chunk": "valid/predict_short_tiles.dzig",
+   "array": "valid/predict_short_tiles.npy"
+  },
+  {
+   "name": "predict_mixed_modes",
+   "description": "tiles in modes 2, 0, 1 and 2, with splits 0, 0, 3 and 5",
+   "chunk": "valid/predict_mixed_modes.dzig",
+   "array": "valid/predict_mixed_modes.npy"
+  },
+  {
+   "name": "predict_unused",
+   "description": "a predictor and no tile in mode 2",
+   "chunk": "valid/predict_unused.dzig",
+   "array": "valid/predict_unused.npy"
+  },
+  {
+   "name": "predict_channels_time",
+   "description": "mode 2 in a chunk of shape (48, 30) with delta_axis 1",
+   "chunk": "valid/predict_channels_time.dzig",
+   "array": "valid/predict_channels_time.npy"
+  },
+  {
+   "name": "predict_no_delta",
+   "description": "mode 2 in a chunk with no difference axis, whose one row is predicted from the means and its own columns",
+   "chunk": "valid/predict_no_delta.dzig",
+   "array": "valid/predict_no_delta.npy"
+  },
+  {
+   "name": "predict_extremes",
+   "description": "mode 2 on the extreme values of int16 with weights and offsets of any size, so that sums wrap and predictions are limited",
+   "chunk": "valid/predict_extremes.dzig",
+   "array": "valid/predict_extremes.npy"
+  },
+  {
+   "name": "predict_product_2_31",
+   "description": "two weights of -32768 times two values of -32768, whose sum of 2^31 wraps to -2^31",
+   "chunk": "valid/predict_product_2_31.dzig",
+   "array": "valid/predict_product_2_31.npy"
+  },
+  {
+   "name": "predict_np1_1_signal",
+   "description": "mode 2, 120 columns, S = 24, W = 2, F = 0, K = 7, G = 1 and H = 8, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_np1_1_signal.dzig",
+   "array": "valid/predict_np1_1_signal.npy"
+  },
+  {
+   "name": "predict_np1_2_signals",
+   "description": "mode 2, 120 columns, S = 24, W = 2, F = 0, K = 6, G = 2 and H = 8, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_np1_2_signals.dzig",
+   "array": "valid/predict_np1_2_signals.npy"
+  },
+  {
+   "name": "predict_np2_2_signals",
+   "description": "mode 2, 160 columns, S = 32, W = 2, F = 0, K = 6, G = 2 and H = 8, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_np2_2_signals.dzig",
+   "array": "valid/predict_np2_2_signals.npy"
+  },
+  {
+   "name": "predict_1_signal_8_taps",
+   "description": "mode 2, 41 columns, S = 24, W = 2, F = 16, K = 8, G = 1 and H = 7, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_1_signal_8_taps.dzig",
+   "array": "valid/predict_1_signal_8_taps.npy"
+  },
+  {
+   "name": "predict_2_signals_first_16_of_24",
+   "description": "mode 2, 137 columns, S = 24, W = 2, F = 16, K = 3, G = 2 and H = 9, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_2_signals_first_16_of_24.dzig",
+   "array": "valid/predict_2_signals_first_16_of_24.npy"
+  },
+  {
+   "name": "predict_2_signals_16_taps",
+   "description": "mode 2, 45 columns, S = 8, W = 2, F = 5, K = 16, G = 2 and H = 6, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_2_signals_16_taps.dzig",
+   "array": "valid/predict_2_signals_16_taps.npy"
+  },
+  {
+   "name": "predict_signal_period_1",
+   "description": "mode 2, 37 columns, S = 1, W = 1, F = 0, K = 1, G = 2 and H = 9, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_signal_period_1.dzig",
+   "array": "valid/predict_signal_period_1.npy"
+  },
+  {
+   "name": "predict_signal_period_3",
+   "description": "mode 2, 100 columns, S = 3, W = 1, F = 2, K = 3, G = 2 and H = 8, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_signal_period_3.dzig",
+   "array": "valid/predict_signal_period_3.npy"
+  },
+  {
+   "name": "predict_signal_columns_of_one_period",
+   "description": "mode 2, 24 columns, S = 24, W = 2, F = 3, K = 2, G = 2 and H = 5, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_signal_columns_of_one_period.dzig",
+   "array": "valid/predict_signal_columns_of_one_period.npy"
+  },
+  {
+   "name": "predict_signal_shift_0",
+   "description": "mode 2, 40 columns, S = 8, W = 2, F = 0, K = 2, G = 2 and H = 0, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_signal_shift_0.dzig",
+   "array": "valid/predict_signal_shift_0.npy"
+  },
+  {
+   "name": "predict_signal_shift_14",
+   "description": "mode 2, 40 columns, S = 8, W = 2, F = 0, K = 3, G = 1 and H = 14, tiles of 13, 13 and 4 rows",
+   "chunk": "valid/predict_signal_shift_14.dzig",
+   "array": "valid/predict_signal_shift_14.npy"
+  },
+  {
+   "name": "predict_700_columns_2_signals",
+   "description": "mode 2 with two signals and 700 columns, S = 24, so more than 16 columns share a position in the slot period",
+   "chunk": "valid/predict_700_columns_2_signals.dzig",
+   "array": "valid/predict_700_columns_2_signals.npy"
+  },
+  {
+   "name": "predict_extremes_1_signals",
+   "description": "the extreme values of int16 with G = 1, H = 14 and weights, shares and feedback of any size, so that sums wrap",
+   "chunk": "valid/predict_extremes_1_signals.dzig",
+   "array": "valid/predict_extremes_1_signals.npy"
+  },
+  {
+   "name": "predict_extremes_2_signals",
+   "description": "the extreme values of int16 with G = 2, H = 14 and weights, shares and feedback of any size, so that sums wrap",
+   "chunk": "valid/predict_extremes_2_signals.dzig",
+   "array": "valid/predict_extremes_2_signals.npy"
+  },
+  {
+   "name": "predict_signal_product_2_31",
+   "description": "shares, history weights and feedback of -32768 with values of -32768 and H = 0, so that sums of pairs of products are 2^31 and wrap",
+   "chunk": "valid/predict_signal_product_2_31.dzig",
+   "array": "valid/predict_signal_product_2_31.npy"
+  },
+  {
+   "name": "ranks_and_predict",
+   "description": "ranks, with tiles in modes 2, 1 and 0",
+   "chunk": "valid/ranks_and_predict.dzig",
+   "array": "valid/ranks_and_predict.npy"
+  },
+  {
+   "name": "step_and_predict",
+   "description": "a step with exceptions, with tiles in modes 2, 0 and 2",
+   "chunk": "valid/step_and_predict.dzig",
+   "array": "valid/step_and_predict.npy"
+  },
+  {
+   "name": "section_frames_by_hand",
+   "description": "sections in zstd frames built by hand, one with a window of 2^27 bytes and a content checksum, one with 8 bytes of content size",
+   "chunk": "valid/section_frames_by_hand.dzig",
+   "array": "valid/section_frames_by_hand.npy"
+  },
+  {
+   "name": "step_correction_0",
+   "description": "three exceptions, of which the first and the last have the correction 0",
+   "chunk": "valid/step_correction_0.dzig",
+   "array": "valid/step_correction_0.npy"
+  },
+  {
+   "name": "checksum_three_tiles",
+   "description": "checksums of three int16 tiles, the last of which is shorter",
+   "chunk": "valid/checksum_three_tiles.dzig",
+   "array": "valid/checksum_three_tiles.npy"
+  },
+  {
+   "name": "checksum_plane_codings",
+   "description": "checksums of int32 tiles with stored, zero and zstd planes, whose zstd frames have a content checksum too",
+   "chunk": "valid/checksum_plane_codings.dzig",
+   "array": "valid/checksum_plane_codings.npy"
+  },
+  {
+   "name": "checksum_middle_axis",
+   "description": "checksums of tiles along axis 1 of three, which are of the values in the order of the rows",
+   "chunk": "valid/checksum_middle_axis.dzig",
+   "array": "valid/checksum_middle_axis.npy"
+  },
+  {
+   "name": "checksum_step_exceptions",
+   "description": "checksums of tiles in mode 2 with a step map that has an exception in each tile, which are of the values and not of the codes",
+   "chunk": "valid/checksum_step_exceptions.dzig",
+   "array": "valid/checksum_step_exceptions.npy"
+  },
+  {
+   "name": "predict_content_65536",
+   "description": "a predictor of 65,536 bytes in a chunk of 10,260 bytes",
+   "chunk": "valid/predict_content_65536.dzig",
+   "array": "valid/predict_content_65536.npy"
+  },
+  {
+   "name": "step_content_of_decoded_size",
+   "description": "a step map of 80,012 bytes, the decoded size of the chunk",
+   "chunk": "valid/step_content_of_decoded_size.dzig",
+   "array": "valid/step_content_of_decoded_size.npy"
+  },
+  {
+   "name": "uint16_predict_mixed_modes",
+   "description": "uint16 values from 0 to 65,535 on both sides of 32,768, with a predictor and tiles in modes 2, 0 and 1, and checksums",
+   "chunk": "valid/uint16_predict_mixed_modes.dzig",
+   "array": "valid/uint16_predict_mixed_modes.npy"
+  },
+  {
+   "name": "uint16_ranks",
+   "description": "ranks of uint16 values on both sides of 32,768",
+   "chunk": "valid/uint16_ranks.dzig",
+   "array": "valid/uint16_ranks.npy"
+  },
+  {
+   "name": "uint16_step_exceptions",
+   "description": "uint16 values with a step map, an exception in each tile, a predictor, and checksums, which are of the uint16 values",
+   "chunk": "valid/uint16_step_exceptions.dzig",
+   "array": "valid/uint16_step_exceptions.npy"
   }
  ],
  "invalid": [
@@ -1215,16 +1533,16 @@
    "chunk": "invalid/dtype_0x14.dzig"
   },
   {
-   "name": "reserved_set",
+   "name": "checksum_2",
    "condition": 3,
-   "description": "byte 9, the first of the reserved field, is 1",
-   "chunk": "invalid/reserved_set.dzig"
+   "description": "byte 11, the checksum field, is 2",
+   "chunk": "invalid/checksum_2.dzig"
   },
   {
-   "name": "reserved_high_bit",
+   "name": "checksum_high_bit",
    "condition": 3,
-   "description": "bit 7 of byte 11, the last of the reserved field, is set",
-   "chunk": "invalid/reserved_high_bit.dzig"
+   "description": "bit 7 of byte 11, the checksum field, is set",
+   "chunk": "invalid/checksum_high_bit.dzig"
   },
   {
    "name": "delta_axis_ndim",
@@ -1522,121 +1840,121 @@
   },
   {
    "name": "zstd_empty",
-   "condition": 11,
+   "condition": 12,
    "description": "a zstd plane of length 0",
    "chunk": "invalid/zstd_empty.dzig"
   },
   {
    "name": "zstd_not_a_frame",
-   "condition": 11,
+   "condition": 12,
    "description": "a zstd plane that holds the plane itself",
    "chunk": "invalid/zstd_not_a_frame.dzig"
   },
   {
    "name": "zstd_two_frames",
-   "condition": 11,
+   "condition": 12,
    "description": "two zstd frames, each of the whole plane",
    "chunk": "invalid/zstd_two_frames.dzig"
   },
   {
    "name": "zstd_skippable_after",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame followed by a skippable frame",
    "chunk": "invalid/zstd_skippable_after.dzig"
   },
   {
    "name": "zstd_skippable_before",
-   "condition": 11,
+   "condition": 12,
    "description": "a skippable frame followed by a frame",
    "chunk": "invalid/zstd_skippable_before.dzig"
   },
   {
    "name": "zstd_trailing_byte",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame followed by one byte",
    "chunk": "invalid/zstd_trailing_byte.dzig"
   },
   {
    "name": "zstd_legacy_v07",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame of zstd version 0.7, which libzstd with legacy support decodes",
    "chunk": "invalid/zstd_legacy_v07.dzig"
   },
   {
    "name": "zstd_no_content_size",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame that does not declare its content size",
    "chunk": "invalid/zstd_no_content_size.dzig"
   },
   {
    "name": "zstd_content_size_wrong",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame that declares and holds 31 bytes for a plane of 30",
    "chunk": "invalid/zstd_content_size_wrong.dzig"
   },
   {
    "name": "zstd_content_size_short",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame that declares 30 bytes and holds 29",
    "chunk": "invalid/zstd_content_size_short.dzig"
   },
   {
    "name": "zstd_dictionary_id_1",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame with Dictionary_ID 1",
    "chunk": "invalid/zstd_dictionary_id_1.dzig"
   },
   {
    "name": "zstd_dictionary_id_high",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame with Dictionary_ID 2^31 in 4 bytes",
    "chunk": "invalid/zstd_dictionary_id_high.dzig"
   },
   {
    "name": "zstd_window_2_28",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame with a window of 2^28 bytes",
    "chunk": "invalid/zstd_window_2_28.dzig"
   },
   {
    "name": "zstd_window_above_2_27",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame with a window of 2^27 + 2^24 bytes",
    "chunk": "invalid/zstd_window_above_2_27.dzig"
   },
   {
    "name": "zstd_reserved_bit",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame whose reserved bit is set",
    "chunk": "invalid/zstd_reserved_bit.dzig"
   },
   {
    "name": "zstd_bad_checksum",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame whose content checksum does not match",
    "chunk": "invalid/zstd_bad_checksum.dzig"
   },
   {
    "name": "zstd_truncated",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame without its last byte",
    "chunk": "invalid/zstd_truncated.dzig"
   },
   {
    "name": "zstd_reserved_block_type",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame with a block of the reserved type 3",
    "chunk": "invalid/zstd_reserved_block_type.dzig"
   },
   {
    "name": "zstd_last_tile",
-   "condition": 11,
+   "condition": 12,
    "description": "tiles of 5 rows, with a zstd plane of length 0 in plane 1 of the last tile only",
    "chunk": "invalid/zstd_last_tile.dzig"
   },
   {
    "name": "zstd_treeless_first_block",
-   "condition": 11,
+   "condition": 12,
    "description": "a frame whose first block has Treeless literals, with no earlier Huffman table",
    "chunk": "invalid/zstd_treeless_first_block.dzig"
   },
@@ -1655,14 +1973,434 @@
   {
    "name": "zstd_bad_tile_0_mode_in_tile_2",
    "condition": 8,
-   "description": "the zstd frame of plane 0 of tile 0 has a bad magic number (condition 11), and tile 2 has mode 255",
+   "description": "the zstd frame of plane 0 of tile 0 has a bad magic number (condition 12), and tile 2 has mode 255",
    "chunk": "invalid/zstd_bad_tile_0_mode_in_tile_2.dzig"
   },
   {
    "name": "zstd_bad_tile_0_payload_extra_byte",
    "condition": 10,
-   "description": "the zstd frame of plane 0 of tile 0 has a bad magic number (condition 11), and one byte follows the last plane",
+   "description": "the zstd frame of plane 0 of tile 0 has a bad magic number (condition 12), and one byte follows the last plane",
    "chunk": "invalid/zstd_bad_tile_0_payload_extra_byte.dzig"
+  },
+  {
+   "name": "value_map_3",
+   "condition": 3,
+   "description": "value_map is 3",
+   "chunk": "invalid/value_map_3.dzig"
+  },
+  {
+   "name": "predictor_2",
+   "condition": 3,
+   "description": "predictor is 2",
+   "chunk": "invalid/predictor_2.dzig"
+  },
+  {
+   "name": "value_map_dtype_0x02",
+   "condition": 3,
+   "description": "value_map is 1 with dtype 0x02",
+   "chunk": "invalid/value_map_dtype_0x02.dzig"
+  },
+  {
+   "name": "predictor_dtype_0x02",
+   "condition": 3,
+   "description": "predictor is 1 with dtype 0x02",
+   "chunk": "invalid/predictor_dtype_0x02.dzig"
+  },
+  {
+   "name": "value_map_dtype_0x12",
+   "condition": 3,
+   "description": "value_map is 1 with dtype 0x12",
+   "chunk": "invalid/value_map_dtype_0x12.dzig"
+  },
+  {
+   "name": "predictor_dtype_0x12",
+   "condition": 3,
+   "description": "predictor is 1 with dtype 0x12",
+   "chunk": "invalid/predictor_dtype_0x12.dzig"
+  },
+  {
+   "name": "section_length_cut",
+   "condition": 7,
+   "description": "the chunk ends after 7 bytes of the length of its value map section",
+   "chunk": "invalid/section_length_cut.dzig"
+  },
+  {
+   "name": "section_missing",
+   "condition": 7,
+   "description": "the chunk ends after its shape, with predictor 1",
+   "chunk": "invalid/section_missing.dzig"
+  },
+  {
+   "name": "section_beyond_chunk",
+   "condition": 7,
+   "description": "the predictor section is one byte longer than the rest of the chunk",
+   "chunk": "invalid/section_beyond_chunk.dzig"
+  },
+  {
+   "name": "section_length_2_64",
+   "condition": 7,
+   "description": "the length of the value map section is 2^64 - 8, which gives an empty section if the offset wraps",
+   "chunk": "invalid/section_length_2_64.dzig"
+  },
+  {
+   "name": "section_then_directory_cut",
+   "condition": 7,
+   "description": "the chunk ends in its directory, after a predictor section",
+   "chunk": "invalid/section_then_directory_cut.dzig"
+  },
+  {
+   "name": "mode_2_without_predictor",
+   "condition": 8,
+   "description": "tile 1 has mode 2, and predictor is 0",
+   "chunk": "invalid/mode_2_without_predictor.dzig"
+  },
+  {
+   "name": "mode_3_with_predictor",
+   "condition": 8,
+   "description": "tile 1 has mode 3, and predictor is 1",
+   "chunk": "invalid/mode_3_with_predictor.dzig"
+  },
+  {
+   "name": "ranks_table_above_rows",
+   "condition": 11,
+   "description": "the table of column 25 has 31 values, and the chunk has 30 rows",
+   "chunk": "invalid/ranks_table_above_rows.dzig"
+  },
+  {
+   "name": "ranks_content_short",
+   "condition": 11,
+   "description": "the last table lacks the last byte of its last entry",
+   "chunk": "invalid/ranks_content_short.dzig"
+  },
+  {
+   "name": "ranks_content_long",
+   "condition": 11,
+   "description": "two bytes follow the last table",
+   "chunk": "invalid/ranks_content_long.dzig"
+  },
+  {
+   "name": "ranks_sizes_cut",
+   "condition": 11,
+   "description": "the content ends in the sizes of the tables",
+   "chunk": "invalid/ranks_sizes_cut.dzig"
+  },
+  {
+   "name": "ranks_empty",
+   "condition": 11,
+   "description": "the content is empty",
+   "chunk": "invalid/ranks_empty.dzig"
+  },
+  {
+   "name": "step_content_short",
+   "condition": 11,
+   "description": "the last correction is missing",
+   "chunk": "invalid/step_content_short.dzig"
+  },
+  {
+   "name": "step_content_long",
+   "condition": 11,
+   "description": "a byte follows the last correction",
+   "chunk": "invalid/step_content_long.dzig"
+  },
+  {
+   "name": "step_fields_cut",
+   "condition": 11,
+   "description": "the content ends in the number of exceptions",
+   "chunk": "invalid/step_fields_cut.dzig"
+  },
+  {
+   "name": "step_exceptions_wrap_2_64",
+   "condition": 11,
+   "description": "the number of exceptions times 9 is 1 modulo 2^64, and one byte follows the number",
+   "chunk": "invalid/step_exceptions_wrap_2_64.dzig"
+  },
+  {
+   "name": "step_position_repeated",
+   "condition": 11,
+   "description": "two exceptions have the same position",
+   "chunk": "invalid/step_position_repeated.dzig"
+  },
+  {
+   "name": "step_position_decreasing",
+   "condition": 11,
+   "description": "the positions of the exceptions decrease",
+   "chunk": "invalid/step_position_decreasing.dzig"
+  },
+  {
+   "name": "step_position_above_chunk",
+   "condition": 11,
+   "description": "the last exception is at position 780 = N x C",
+   "chunk": "invalid/step_position_above_chunk.dzig"
+  },
+  {
+   "name": "step_position_2_63",
+   "condition": 11,
+   "description": "the last exception is at position 2^63 + 6",
+   "chunk": "invalid/step_position_2_63.dzig"
+  },
+  {
+   "name": "predict_period_0",
+   "condition": 11,
+   "description": "S is 0",
+   "chunk": "invalid/predict_period_0.dzig"
+  },
+  {
+   "name": "predict_period_above_columns",
+   "condition": 11,
+   "description": "S is 27, and the chunk has 26 columns",
+   "chunk": "invalid/predict_period_above_columns.dzig"
+  },
+  {
+   "name": "predict_width_0",
+   "condition": 11,
+   "description": "W is 0",
+   "chunk": "invalid/predict_width_0.dzig"
+  },
+  {
+   "name": "predict_width_5",
+   "condition": 11,
+   "description": "W is 5, which does not divide S = 24",
+   "chunk": "invalid/predict_width_5.dzig"
+  },
+  {
+   "name": "predict_width_above_period",
+   "condition": 11,
+   "description": "W is 48, and S is 24",
+   "chunk": "invalid/predict_width_above_period.dzig"
+  },
+  {
+   "name": "predict_first_24",
+   "condition": 11,
+   "description": "F is 24, and S is 24",
+   "chunk": "invalid/predict_first_24.dzig"
+  },
+  {
+   "name": "predict_no_taps",
+   "condition": 11,
+   "description": "K is 0",
+   "chunk": "invalid/predict_no_taps.dzig"
+  },
+  {
+   "name": "predict_17_taps",
+   "condition": 11,
+   "description": "K is 17",
+   "chunk": "invalid/predict_17_taps.dzig"
+  },
+  {
+   "name": "predict_3_signals",
+   "condition": 11,
+   "description": "G is 3",
+   "chunk": "invalid/predict_3_signals.dzig"
+  },
+  {
+   "name": "predict_shift_15",
+   "condition": 11,
+   "description": "H is 15",
+   "chunk": "invalid/predict_shift_15.dzig"
+  },
+  {
+   "name": "predict_shift_without_signals",
+   "condition": 11,
+   "description": "H is 1, and G is 0",
+   "chunk": "invalid/predict_shift_without_signals.dzig"
+  },
+  {
+   "name": "predict_distance_17",
+   "condition": 11,
+   "description": "a tap has a distance of 17 columns",
+   "chunk": "invalid/predict_distance_17.dzig"
+  },
+  {
+   "name": "predict_distance_minus_17",
+   "condition": 11,
+   "description": "a tap has a distance of -17 columns",
+   "chunk": "invalid/predict_distance_minus_17.dzig"
+  },
+  {
+   "name": "predict_lag_5",
+   "condition": 11,
+   "description": "a tap has a lag of 5 rows",
+   "chunk": "invalid/predict_lag_5.dzig"
+  },
+  {
+   "name": "predict_lag_255",
+   "condition": 11,
+   "description": "a tap has a lag of 255 rows",
+   "chunk": "invalid/predict_lag_255.dzig"
+  },
+  {
+   "name": "predict_from_itself",
+   "condition": 11,
+   "description": "a tap with a lag of 0 predicts each column from itself",
+   "chunk": "invalid/predict_from_itself.dzig"
+  },
+  {
+   "name": "predict_from_same_slot",
+   "condition": 11,
+   "description": "a tap with a lag of 0 predicts column 7 from column 6 of the same slot",
+   "chunk": "invalid/predict_from_same_slot.dzig"
+  },
+  {
+   "name": "predict_from_later_slot",
+   "condition": 11,
+   "description": "a tap with a lag of 0 predicts columns from the next slot",
+   "chunk": "invalid/predict_from_later_slot.dzig"
+  },
+  {
+   "name": "predict_from_later_slot_next_period",
+   "condition": 11,
+   "description": "a tap with a lag of 0 predicts column 24, in slot 0, from column 22, in slot 11, while columns 0 and 1 have no source in the chunk",
+   "chunk": "invalid/predict_from_later_slot_next_period.dzig"
+  },
+  {
+   "name": "predict_content_short",
+   "condition": 11,
+   "description": "the last byte of the means is missing",
+   "chunk": "invalid/predict_content_short.dzig"
+  },
+  {
+   "name": "predict_content_long",
+   "condition": 11,
+   "description": "a byte follows the means",
+   "chunk": "invalid/predict_content_long.dzig"
+  },
+  {
+   "name": "predict_content_7_bytes",
+   "condition": 11,
+   "description": "the content has 7 bytes, less than its first six fields",
+   "chunk": "invalid/predict_content_7_bytes.dzig"
+  },
+  {
+   "name": "predict_content_11_bytes",
+   "condition": 11,
+   "description": "the content has 11 bytes, less than its first six fields",
+   "chunk": "invalid/predict_content_11_bytes.dzig"
+  },
+  {
+   "name": "predict_feedback_short",
+   "condition": 11,
+   "description": "the last byte of the feedback is missing",
+   "chunk": "invalid/predict_feedback_short.dzig"
+  },
+  {
+   "name": "predict_feedback_long",
+   "condition": 11,
+   "description": "a byte follows the feedback",
+   "chunk": "invalid/predict_feedback_long.dzig"
+  },
+  {
+   "name": "predict_head_weight",
+   "condition": 11,
+   "description": "column 14, the last of period 3, has a weight for signal 1",
+   "chunk": "invalid/predict_head_weight.dzig"
+  },
+  {
+   "name": "section_empty",
+   "condition": 11,
+   "description": "a section of length 0",
+   "chunk": "invalid/section_empty.dzig"
+  },
+  {
+   "name": "section_two_frames",
+   "condition": 11,
+   "description": "a section of two frames",
+   "chunk": "invalid/section_two_frames.dzig"
+  },
+  {
+   "name": "section_no_content_size",
+   "condition": 11,
+   "description": "the frame of a section does not declare its content size",
+   "chunk": "invalid/section_no_content_size.dzig"
+  },
+  {
+   "name": "section_dictionary_id_1",
+   "condition": 11,
+   "description": "the frame of a section has Dictionary_ID 1",
+   "chunk": "invalid/section_dictionary_id_1.dzig"
+  },
+  {
+   "name": "section_window_2_28",
+   "condition": 11,
+   "description": "the frame of a section has a window of 2^28 bytes",
+   "chunk": "invalid/section_window_2_28.dzig"
+  },
+  {
+   "name": "section_content_size_wrong",
+   "condition": 11,
+   "description": "the frame of a section declares one byte more than it holds",
+   "chunk": "invalid/section_content_size_wrong.dzig"
+  },
+  {
+   "name": "section_content_size_2_63",
+   "condition": 11,
+   "description": "the frame of a section declares a content of 2^63 bytes in a window of 2^10 bytes",
+   "chunk": "invalid/section_content_size_2_63.dzig"
+  },
+  {
+   "name": "section_bad_checksum",
+   "condition": 11,
+   "description": "the frame of a section fails its content checksum",
+   "chunk": "invalid/section_bad_checksum.dzig"
+  },
+  {
+   "name": "section_bad_and_mode_3",
+   "condition": 8,
+   "description": "the frame of the predictor section is cut (condition 11), and tile 2 has mode 3",
+   "chunk": "invalid/section_bad_and_mode_3.dzig"
+  },
+  {
+   "name": "section_bad_and_payload_extra_byte",
+   "condition": 10,
+   "description": "the frame of the predictor section is cut (condition 11), and one byte follows the last plane",
+   "chunk": "invalid/section_bad_and_payload_extra_byte.dzig"
+  },
+  {
+   "name": "section_bad_and_plane_bad",
+   "condition": 11,
+   "description": "the frame of the predictor section is cut, and plane 0 of tile 0 is an empty zstd plane (condition 12)",
+   "chunk": "invalid/section_bad_and_plane_bad.dzig"
+  },
+  {
+   "name": "plane_bad_after_sections",
+   "condition": 12,
+   "description": "plane 0 of tile 0 is an empty zstd plane, in a chunk with a valid predictor",
+   "chunk": "invalid/plane_bad_after_sections.dzig"
+  },
+  {
+   "name": "checksum_wrong_high_bit",
+   "condition": 13,
+   "description": "the highest bit of the checksum of the last tile is flipped",
+   "chunk": "invalid/checksum_wrong_high_bit.dzig"
+  },
+  {
+   "name": "checksum_wrong_before_bad_tile",
+   "condition": 12,
+   "description": "the checksum of tile 0 is wrong, and the zstd frame of plane 0 of tile 1 has a bad magic number",
+   "chunk": "invalid/checksum_wrong_before_bad_tile.dzig"
+  },
+  {
+   "name": "checksum_directory_cut",
+   "condition": 7,
+   "description": "the chunk ends within the checksum of the last tile",
+   "chunk": "invalid/checksum_directory_cut.dzig"
+  },
+  {
+   "name": "predict_content_65538",
+   "condition": 11,
+   "description": "a predictor of 65,538 bytes in a chunk of 10,230 bytes",
+   "chunk": "invalid/predict_content_65538.dzig"
+  },
+  {
+   "name": "predict_period_257",
+   "condition": 11,
+   "description": "S is 257, and the chunk has 257 columns",
+   "chunk": "invalid/predict_period_257.dzig"
+  },
+  {
+   "name": "step_content_above_decoded_size",
+   "condition": 11,
+   "description": "a step map of 80,021 bytes, one exception more than the decoded size of 80,012 bytes allows",
+   "chunk": "invalid/step_content_above_decoded_size.dzig"
   }
  ]
 }

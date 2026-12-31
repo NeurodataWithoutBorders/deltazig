@@ -1,10 +1,12 @@
 # C library
 
-A C11 library that encodes and decodes chunks of format version 0.1, with libzstd. The API is in `include/deltazig.h`. The status codes −1 to −11 are the conditions of `SPEC.md` section 7, and the library builds for little-endian processors only.
+A C11 library that encodes and decodes chunks of format version 0.1, with libzstd. The API is in `include/deltazig.h`. The status codes −1 to −13 are the conditions of `SPEC.md` section 7, and the library builds for little-endian processors only.
 
 ```sh
 make            # build/libdeltazig.a and the shared library, with libzstd found by pkg-config
-make test       # the test files, and comparisons with the reference decoder (Python with NumPy, zstandard and pytest)
+make test       # the test files, and comparisons with the reference decoder (Python with NumPy, zstandard, xxhash and pytest)
+make test BUILD=build-sse2 CFLAGS="-O3 -DDZ_NO_AVX2"   # the same with the SSE2 code, on a processor with AVX2
+make test BUILD=build-plain CFLAGS="-O3 -DDZ_NO_SIMD"  # the same with plain C
 make size-limit CC="gcc -m32"   # build/size_limit, which checks that DZ_ERROR_SIZE_LIMIT is returned in a 32-bit build for a workspace of more than 4 GiB
 make conformance CC="gcc -m32"  # build/run_conformance, which decodes the test files with no Python, in any build that make can run
 make asan       # the library built with AddressSanitizer and UndefinedBehaviorSanitizer, in build-asan/
@@ -20,6 +22,16 @@ DYLD_INSERT_LIBRARIES=$(cc -print-file-name=libclang_rt.asan_osx_dynamic.dylib) 
 ```
 
 On Linux, preload `$(gcc -print-file-name=libasan.so)` with `LD_PRELOAD` instead.
+
+## Value maps and prediction
+
+For int16 and uint16 chunks of at least 64 rows and at most 4096 columns, `dz_encode` looks for a value map and a predictor by default (`SPEC.md`, sections 5.2 to 5.4 and 8). This takes most of the time of encoding: set `value_map` to `DZ_VALUE_MAP_NONE` and `predictor` to `DZ_PREDICTOR_OFF` in `dz_encode_options` for the fastest encoding. The kernels of mode 2 and of the step map are compiled for AVX2 (chosen when the library runs), SSE2 and NEON, and in plain C for other processors.
+
+For faster decoding at a lower ratio, set `predictor` to `DZ_PREDICTOR_OFF`, which keeps the value maps. `DECISIONS.md` has the ratio and the speed of each.
+
+## Checksums
+
+Set `checksum` in `dz_encode_options` to 1 to write the checksum of each tile's values (`SPEC.md`, section 6.2). A decoder verifies the checksums of a chunk that has them, and `dz_decode` and `dz_decode_rows` return `DZ_ERROR_CHECKSUM` if one differs. By then they have written the values, which the caller must not use. The hash is XXH3, from `third_party/xxhash.h`, which is the header of [xxHash 0.8.4](https://github.com/Cyan4973/xxHash/releases/tag/v0.8.4), unchanged, by Yann Collet, under the BSD 2-Clause license that it contains.
 
 ## Fuzzing runs
 

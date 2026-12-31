@@ -50,7 +50,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         return 0;
     }
     int whole = dz_decode(context, data, size, values, (size_t)info.decoded_size, NULL);
-    if (whole != DZ_OK && whole != DZ_ERROR_ZSTD_PLANE) {
+    if (whole != DZ_OK && whole != DZ_ERROR_SECTION && whole != DZ_ERROR_ZSTD_PLANE &&
+        whole != DZ_ERROR_CHECKSUM) {
         abort();
     }
     uint64_t h = hash_bytes(data, size);
@@ -64,8 +65,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         return 0;
     }
     int part = dz_decode_rows(context, data, size, first, count, rows, rows_size, NULL);
-    /* The zstd frames of the rows' tiles are among those that the whole decode checked. */
-    if (part != DZ_OK && (part != DZ_ERROR_ZSTD_PLANE || whole == DZ_OK)) {
+    /* The sections are checked for any range, and its tiles are among those of the whole decode. */
+    if ((part == DZ_ERROR_SECTION) != (whole == DZ_ERROR_SECTION) ||
+        (part != DZ_OK && whole == DZ_OK) || (part == DZ_ERROR_ZSTD_PLANE && whole != DZ_ERROR_ZSTD_PLANE) ||
+        (part != DZ_OK && part != DZ_ERROR_SECTION && part != DZ_ERROR_ZSTD_PLANE && part != DZ_ERROR_CHECKSUM)) {
         abort();
     }
     /* Each index along the axes before the difference axis has a run of the rows' values. */

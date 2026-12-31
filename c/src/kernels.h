@@ -303,10 +303,12 @@ static void DZ_FN(haar_inverse_axes)(DZ_UT *a, const haar_plan *plan, DZ_UT *res
  * The inverse of encode_tile, for rows first to last - 1 of the tile, which
  * are written to out. Rows before first are decoded into the two rows of acc,
  * in turn, because each row is the sum of the rows before it. work holds
- * 2 * columns + 4 values, and acc 2 * columns values.
+ * 2 * columns + 4 values, and acc 2 * columns values. If hash is not NULL, the
+ * rows of out are added to it.
  */
 static void DZ_FN(decode_tile)(const uint8_t *const *planes, size_t columns, const haar_plan *plan,
-                               size_t first, size_t last, DZ_UT *out, DZ_UT *work, DZ_UT *acc) {
+                               size_t first, size_t last, DZ_UT *out, DZ_UT *work, DZ_UT *acc,
+                               tile_hash *hash) {
     size_t sizes[64];
     int levels = 0;
     const haar_kind kind = plan == NULL ? HAAR_IDENTITY : plan->kind;
@@ -320,12 +322,16 @@ static void DZ_FN(decode_tile)(const uint8_t *const *planes, size_t columns, con
             sum = (DZ_UT)(sum + DZ_FN(gather)(planes, r));
             out[r] = sum;
         }
+        if (hash != NULL) {
+            hash_bytes(hash, out, last * sizeof(DZ_UT));
+        }
         return;
     }
     DZ_UT *y = work;
     DZ_UT *lo = work + columns;
     DZ_UT *next = lo + columns / 2 + 2;
     const DZ_UT *previous = NULL;
+    const uint8_t *hashed = (const uint8_t *)out;
     for (size_t r = 0; r < last; r++) {
         const size_t base = r * columns;
         DZ_UT *target = r >= first ? out + (r - first) * columns : acc + (r % 2) * columns;
@@ -357,6 +363,9 @@ static void DZ_FN(decode_tile)(const uint8_t *const *planes, size_t columns, con
             }
         }
         previous = target;
+        if (hash != NULL && r >= first) {
+            hash_rows(hash, &hashed, target + columns, r + 1 == last);
+        }
     }
 }
 

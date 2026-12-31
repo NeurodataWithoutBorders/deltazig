@@ -36,7 +36,20 @@ extern "C" {
 /* Modes of SPEC.md section 5, and the trial of section 8. */
 #define DZ_MODE_DIFFERENCE 0
 #define DZ_MODE_HAAR 1
+#define DZ_MODE_PREDICT 2
 #define DZ_MODE_TRIAL (-1)
+
+/* Value maps of SPEC.md sections 5.2 and 5.3. */
+#define DZ_VALUE_MAP_NONE 0
+#define DZ_VALUE_MAP_RANKS 1
+#define DZ_VALUE_MAP_STEP 2
+
+/* The encoder's choices of a value map and of the predictor of section 5.4. */
+#define DZ_VALUE_MAP_AUTO (-1)
+#define DZ_PREDICTOR_OFF 0
+#define DZ_PREDICTOR_ON 1
+#define DZ_PREDICTOR_TRIAL (-1)
+#define DZ_SLOT_FIRST_FIND 65535
 
 /* Uses of the split of SPEC.md section 5, step 4: none, the rule of section 8 for every tile, or its trial. */
 #define DZ_SPLIT_NONE 0
@@ -50,7 +63,7 @@ extern "C" {
 #define DZ_HAAR_AXES_DEFAULT 0
 
 /*
- * Status codes. The codes -1 to -11 are the conditions of SPEC.md section 7,
+ * Status codes. The codes -1 to -13 are the conditions of SPEC.md section 7,
  * in order: a chunk that must be rejected gives the code of the first
  * condition that holds for it.
  */
@@ -66,7 +79,9 @@ typedef enum dz_status {
     DZ_ERROR_UNKNOWN_MODE_OR_CODING = -8,
     DZ_ERROR_PLANE_LENGTH = -9,
     DZ_ERROR_PAYLOAD_LENGTH = -10,
-    DZ_ERROR_ZSTD_PLANE = -11,
+    DZ_ERROR_SECTION = -11,
+    DZ_ERROR_ZSTD_PLANE = -12,
+    DZ_ERROR_CHECKSUM = -13,
     DZ_ERROR_OUTPUT_TOO_SMALL = -100,
     DZ_ERROR_ALLOCATION = -101,
     DZ_ERROR_ARGUMENT = -102,
@@ -82,6 +97,9 @@ typedef struct dz_info {
     uint8_t dtype;
     uint8_t ndim;
     uint8_t delta_axis;  /* the difference axis, or DZ_NO_DELTA_AXIS */
+    uint8_t value_map;   /* DZ_VALUE_MAP_NONE, DZ_VALUE_MAP_RANKS or DZ_VALUE_MAP_STEP */
+    uint8_t predictor;   /* 1 if the chunk has a predictor, and 0 otherwise */
+    uint8_t checksum;    /* 1 if the directory has a checksum for each tile, and 0 otherwise */
     uint32_t haar_axes;  /* the axes of the Haar transform: bit i is axis i */
     uint32_t block_rows;
     uint32_t group_columns;
@@ -100,7 +118,8 @@ void dz_context_free(dz_context *context);
 
 /*
  * Checks the conditions of SPEC.md section 7 on the header and the directory
- * (conditions 1 to 10), without decoding any zstd frame, and fills info.
+ * (conditions 1 to 10), without decoding any zstd frame, and fills info. The
+ * content of the sections (condition 11) is checked when the chunk is decoded.
  * A binding calls it to compare the type and shape with its container's
  * before it decodes the chunk.
  *
@@ -115,7 +134,8 @@ int dz_inspect(const void *chunk, size_t chunk_size, dz_info *info);
 /*
  * Decodes a chunk into values, of decoded_size bytes. Returns DZ_OK or a
  * status code. Nothing is written to values before the header and the
- * directory have been checked. info may be NULL. chunk and values must not
+ * directory have been checked. If another check fails, values may hold wrong
+ * values. info may be NULL. chunk and values must not
  * overlap.
  */
 int dz_decode(dz_context *context, const void *chunk, size_t chunk_size,
@@ -126,14 +146,20 @@ int dz_decode(dz_context *context, const void *chunk, size_t chunk_size,
  * of row_count * columns elements. Row r holds the elements with index r along
  * the difference axis, and the values are written in C order, as an array of the
  * chunk's shape with row_count elements along that axis. Only the tiles that
- * hold those rows are decoded, and only their zstd frames are checked (SPEC.md
- * section 7). chunk and values must not overlap.
+ * hold those rows are decoded, and only their zstd frames and those of the
+ * sections are checked (SPEC.md section 7). If the chunk has checksums, the
+ * whole of each of these tiles is decoded and its checksum is verified. chunk
+ * and values must not overlap.
  *
  * Here and in dz_decode, the workspace holds the planes of a whole tile,
  * whatever row_count is, about four rows of values for the inverse transform
  * and the sums of differences, and the values of a tile if the difference axis
- * is not the first of more than one element. The context keeps it until
- * dz_context_free. A chunk of less than 100 bytes can declare a tile and a row
+ * is not the first of more than one element, or if the chunk has checksums and
+ * the rows are not those of whole tiles. For a chunk with sections, it also
+ * holds their contents, which take at most the decoded size of the chunk or
+ * 64 KiB, whichever is more, except that ranks take up to 2 bytes more for each
+ * column, and the tables that they give, which take a few times as much. The
+ * context keeps the workspace until dz_context_free. A chunk of less than 100 bytes can declare a tile and a row
  * of 2^27 elements of 8 bytes, for which the workspace takes 5 to 6 GiB, so a
  * binding that decodes untrusted chunks checks the shape with dz_inspect first
  * (SPEC.md section 9).
@@ -144,21 +170,42 @@ int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size,
 
 /*
  * The encoder's choices (SPEC.md section 8). Options set to zero give mode
- * DZ_MODE_DIFFERENCE, no split and libzstd's default level, so a caller
- * starts from dz_default_options() for the recommended choices.
+ * DZ_MODE_DIFFERENCE, no split, no value map, no predictor and libzstd's
+ * default level, so a caller starts from dz_default_options() for the
+ * recommended choices.
  */
 typedef struct dz_encode_options {
     uint32_t block_rows; /* B, or 0 for the value of SPEC.md section 8 */
     int mode;            /* DZ_MODE_DIFFERENCE, DZ_MODE_HAAR or DZ_MODE_TRIAL */
     int zstd_level;      /* passed to libzstd; 0 is libzstd's default level */
-    int zstd_checksum;   /* nonzero to write the content checksum of each frame */
+    int checksum;        /* nonzero to write the checksum of the values of each tile (SPEC.md section 6.2) */
     int split;           /* DZ_SPLIT_NONE, DZ_SPLIT_RULE or DZ_SPLIT_TRIAL */
     uint8_t delta_axis;  /* the difference axis, or DZ_NO_DELTA_AXIS */
     uint32_t haar_axes;  /* bit i is axis i, or DZ_HAAR_AXES_DEFAULT for every axis but delta_axis.
                             For no Haar axis, set mode to DZ_MODE_DIFFERENCE. */
+    /*
+     * The value map and the predictor, for chunks of int16 or uint16 values
+     * of at least 64 rows and at most 4096 columns, at an address that is a
+     * multiple of 2. Other chunks are encoded without them. The encoder then
+     * allocates up to two copies of the chunk, or three for uint16, and most of
+     * its time goes to their choice.
+     */
+    int value_map; /* DZ_VALUE_MAP_NONE, or DZ_VALUE_MAP_AUTO for the choice of section 8 */
+    int predictor; /* DZ_PREDICTOR_OFF, DZ_PREDICTOR_ON for mode 2 in every tile, whatever mode is, or
+                      DZ_PREDICTOR_TRIAL to compare mode 2 with mode on the first tile, in a chunk of at least 64 columns,
+                      or of 96 if its values are short (SPEC.md, section 8) */
+    uint16_t slot_period; /* S of section 5.4, or 0 to compare the orders of section 8. If it is above the number of
+                             columns of a chunk of 16-bit values, and predictor is not DZ_PREDICTOR_OFF, dz_encode returns
+                             DZ_ERROR_ARGUMENT */
+    uint16_t slot_width;  /* W, if slot_period is not 0 */
+    uint16_t slot_first;  /* F, or DZ_SLOT_FIRST_FIND to compare its multiples of 8 */
 } dz_encode_options;
 
-/* Options as SPEC.md section 8 recommends: B by its rule, the trials of the mode and the split, zstd level 1, no checksum, and differences along axis 0. */
+/*
+ * Options as SPEC.md section 8 recommends: B by its rule, the trials of the
+ * mode, the split and the predictor, the choice of the value map, zstd level
+ * 1, no checksum, and differences along axis 0.
+ */
 dz_encode_options dz_default_options(void);
 
 /*
