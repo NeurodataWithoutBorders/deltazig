@@ -705,6 +705,17 @@ def test_predictor_is_left_out_unless_it_is_asked_for(context):
     assert ref.parse_header(c_encode(context, array, value_map=-1, predictor=-1)).predictor == 1
 
 
+def test_value_map_is_found_in_periodic_data(context):
+    """
+    One row in 16 is constant. A sample of rows with the same period, which the encoder takes before it scans the chunk,
+    would hold only these rows, and would not show the gaps between the values of the others.
+    """
+    for phase in range(16):
+        array = 12 * np.random.default_rng(35).normal(0, 10, size=(10_000, 8)).round().astype(np.int16)
+        array[phase::16] = 0
+        assert ref.parse_header(c_encode(context, array, value_map=-1)).value_map == 2
+
+
 def test_shared_weights_need_a_larger_gain(context):
     """Shared weights make this chunk between 2% and 3% shorter than modes 0 and 1 do, which is too little for the time that they take to decode."""
     rng = np.random.default_rng(32)

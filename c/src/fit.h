@@ -528,6 +528,39 @@ static double expected_saving(const int16_t *x, size_t rows, size_t columns, con
     return bits > saved ? saved / (bits - saved) : 1;
 }
 
+/*
+ * expected_saving with the values that occur in a sample of the rows, one from
+ * each block of at most MAP_SAMPLE_BLOCK, which leaves at least MAP_SAMPLE_ROWS
+ * rows in a chunk of twice as many or more. The place in the block changes, so that the
+ * sample does not follow a period of the data. A value that no row of the chunk
+ * has is in no sample either, so a sample seldom makes the saving look smaller
+ * than it is, and often makes it look larger. Returns -1 if memory cannot be
+ * allocated.
+ */
+#define MAP_SAMPLE_BLOCK 16
+#define MAP_SAMPLE_ROWS 512
+static double sampled_saving(const int16_t *x, size_t rows, size_t columns) {
+    const size_t block = rows / MAP_SAMPLE_ROWS < MAP_SAMPLE_BLOCK ? rows / MAP_SAMPLE_ROWS : MAP_SAMPLE_BLOCK;
+    const size_t count = rows / block;
+    int16_t *sample = malloc(count * columns * sizeof(int16_t));
+    if (sample == NULL) {
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        /* The place of row i in its block, from the high bits of a product modulo 2^32. */
+        const size_t place = (size_t)(((uint64_t)((uint32_t)i * UINT32_C(2654435769)) * block) >> 32);
+        memcpy(sample + i * columns, x + (i * block + place) * columns, columns * sizeof(int16_t));
+    }
+    column_ranges ranges;
+    double saving = -1;
+    if (find_ranges(sample, count, columns, &ranges) == DZ_OK) {
+        saving = ranges.total > MAX_MAP_RANGE ? 0 : expected_saving(x, rows, columns, &ranges);
+    }
+    free_ranges(&ranges);
+    free(sample);
+    return saving;
+}
+
 /* The slot order of a predictor: S, W and F of section 5.4. */
 typedef struct slot_order {
     unsigned period, width, first;

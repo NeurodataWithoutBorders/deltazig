@@ -1595,6 +1595,9 @@ static int compress_section(dz_context *context, const uint8_t *content, size_t 
  * decode time.
  */
 #define MAP_ALONE_SAVING 0.1
+/* A map that is expected to save less than this is not tried in such a chunk, if the chunk has enough rows for a sample. */
+#define MAP_ALONE_EXPECTED_LEAST 0.08
+#define MAP_SAMPLED_LEAST_ROWS (2 * MAP_SAMPLE_ROWS)
 /* With a predictor, which a writer turns on for short chunks, ranks are used if the chunk without them is longer by this much. */
 #define RANKS_GAIN 0.015
 /* Ranks that are expected to save less than this are not tried, in chunks of at least RANKS_LONG_CHUNK rows. */
@@ -1687,6 +1690,14 @@ static int map_shortens(const int16_t *x, size_t rows, size_t columns, const col
 static int choose_map(dz_context *context, const int16_t *x, size_t rows, size_t columns,
                       const dz_encode_options *options, enum weight_choice weights, int16_t *codes,
                       chunk_sections *sections) {
+    const int alone = options->predictor == DZ_PREDICTOR_OFF;
+    const double expected_least = alone ? MAP_ALONE_EXPECTED_LEAST : RANKS_EXPECTED_LEAST;
+    if (alone && rows >= MAP_SAMPLED_LEAST_ROWS) {
+        const double saving = sampled_saving(x, rows, columns);
+        if (saving < expected_least) {
+            return saving < 0 ? DZ_ERROR_ALLOCATION : DZ_OK;
+        }
+    }
     column_ranges ranges;
     int status = find_ranges(x, rows, columns, &ranges);
     if (status != DZ_OK || ranges.total > MAX_MAP_RANGE) {
@@ -1707,13 +1718,13 @@ static int choose_map(dz_context *context, const int16_t *x, size_t rows, size_t
     int kind = found == 1 ? DZ_VALUE_MAP_STEP : DZ_VALUE_MAP_NONE;
     if (found == 1) {
         found = compress_section(context, content, size, &sections->map_frame, &sections->map_length);
-        if (found == DZ_OK && options->predictor == DZ_PREDICTOR_OFF) {
+        if (found == DZ_OK && alone) {
             found = map_shortens(x, rows, columns, &ranges, sections->map_length, options, weights);
             kind = found == 1 ? DZ_VALUE_MAP_STEP : DZ_VALUE_MAP_NONE;
         }
     } else if (found == 0) {
         const int few = ranges.distinct <= rows * columns / RANKS_VALUES_PER_ENTRY;
-        if (few && (rows < RANKS_LONG_CHUNK || expected_saving(x, rows, columns, &ranges) >= RANKS_EXPECTED_LEAST)) {
+        if (few && (rows < RANKS_LONG_CHUNK || expected_saving(x, rows, columns, &ranges) >= expected_least)) {
             write_ranks(&ranges, columns, content);
             found = compress_section(context, content, ranks_size, &sections->map_frame, &sections->map_length);
             if (found == DZ_OK) {
