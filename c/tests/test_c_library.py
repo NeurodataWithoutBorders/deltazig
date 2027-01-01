@@ -672,6 +672,21 @@ def test_encode_rejects_section_options(context, value_map, predictor, slots):
     assert LIBRARY.dz_encode(context, array.ctypes.data, 0x11, 2, shape, ctypes.byref(options), out, len(out), ctypes.byref(size)) == -102
 
 
+def test_predictor_is_left_out_unless_it_is_asked_for(context):
+    """
+    dz_encode without options looks for a value map and leaves out the predictor, in a chunk of values with gaps that
+    the trial encodes in mode 2.
+    """
+    array = (12 * np.round(slot_noise(np.random.default_rng(33), 3000, 200, 24, 0))).astype("<i2")
+    shape = (ctypes.c_uint64 * 2)(*array.shape)
+    out = ctypes.create_string_buffer(array.nbytes + 1000)
+    size = ctypes.c_size_t()
+    assert LIBRARY.dz_encode(context, array.ctypes.data, 0x11, 2, shape, None, out, len(out), ctypes.byref(size)) == 0
+    header = ref.parse_header(out.raw[: size.value])
+    assert header.value_map != 0 and header.predictor == 0
+    assert ref.parse_header(c_encode(context, array, value_map=-1, predictor=-1)).predictor == 1
+
+
 def test_shared_weights_need_a_larger_gain(context):
     """Shared weights make this chunk between 2% and 3% shorter than modes 0 and 1 do, which is too little for the time that they take to decode."""
     rng = np.random.default_rng(32)

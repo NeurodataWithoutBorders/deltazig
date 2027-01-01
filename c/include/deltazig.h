@@ -203,8 +203,9 @@ typedef struct dz_encode_options {
 
 /*
  * Options as SPEC.md section 8 recommends: B by its rule, the trials of the
- * mode, the split and the predictor, the choice of the value map, zstd level
- * 1, no checksum, and differences along axis 0.
+ * mode and the split, the choice of the value map, no predictor, zstd level 1,
+ * no checksum, and differences along axis 0. Set predictor to
+ * DZ_PREDICTOR_TRIAL for smaller chunks that take longer to encode and decode.
  */
 dz_encode_options dz_default_options(void);
 

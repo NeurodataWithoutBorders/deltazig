@@ -967,7 +967,7 @@ int dz_decode_rows(dz_context *context, const void *chunk, size_t chunk_size, ui
 
 dz_encode_options dz_default_options(void) {
     dz_encode_options options = {0, DZ_MODE_TRIAL, 1, 0, DZ_SPLIT_TRIAL, 0, DZ_HAAR_AXES_DEFAULT,
-                                 DZ_VALUE_MAP_AUTO, DZ_PREDICTOR_TRIAL, 0, 0, DZ_SLOT_FIRST_FIND};
+                                 DZ_VALUE_MAP_AUTO, DZ_PREDICTOR_OFF, 0, 0, DZ_SLOT_FIRST_FIND};
     return options;
 }
 

@@ -25,9 +25,15 @@ On Linux, preload `$(gcc -print-file-name=libasan.so)` with `LD_PRELOAD` instead
 
 ## Value maps and prediction
 
-For int16 and uint16 chunks of at least 64 rows and at most 4096 columns, `dz_encode` looks for a value map and a predictor by default (`SPEC.md`, sections 5.2 to 5.4 and 8). This takes most of the time of encoding: set `value_map` to `DZ_VALUE_MAP_NONE` and `predictor` to `DZ_PREDICTOR_OFF` in `dz_encode_options` for the fastest encoding. The kernels of mode 2 and of the step map are compiled for AVX2 (chosen when the library runs), SSE2 and NEON, and in plain C for other processors.
+For int16 and uint16 chunks of at least 64 rows and at most 4096 columns, `dz_encode` looks for a value map by default, and can also fit a predictor (`SPEC.md`, sections 5.2 to 5.4 and 8). The fields `value_map` and `predictor` of `dz_encode_options` control them:
 
-For faster decoding at a lower ratio, set `predictor` to `DZ_PREDICTOR_OFF`, which keeps the value maps. `DECISIONS.md` has the ratio and the speed of each.
+- The defaults are `DZ_VALUE_MAP_AUTO` and `DZ_PREDICTOR_OFF`.
+- For smaller chunks, for example in an archive, set `predictor` to `DZ_PREDICTOR_TRIAL`. The encoder then uses mode 2 in the chunks that it makes at least 2% shorter (3% in some). Encoding and decoding take longer. `DZ_PREDICTOR_ON` uses mode 2 in every chunk, also where it does not make the chunk shorter.
+- For the fastest encoding, set `value_map` to `DZ_VALUE_MAP_NONE` and leave the predictor off.
+
+A decoder needs no options. `DECISIONS.md` has the ratio and the speed of each choice.
+
+The kernels of mode 2 and of the step map are compiled for AVX2 (chosen when the library runs), SSE2 and NEON, and in plain C for other processors.
 
 ## Checksums
 
