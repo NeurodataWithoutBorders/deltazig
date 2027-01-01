@@ -315,6 +315,7 @@ static int find_ranges(const int16_t *x, size_t rows, size_t columns, column_ran
     if (ranges->used == NULL || ranges->codes == NULL) {
         return DZ_ERROR_ALLOCATION;
     }
+    uint8_t *restrict used = ranges->used;
     for (size_t r = 0; r < rows; r++) {
         const int16_t *row = x + r * columns;
         for (size_t from = 0; from < columns; from += MAP_GROUP) {
@@ -322,13 +323,16 @@ static int find_ranges(const int16_t *x, size_t rows, size_t columns, column_ran
             uint32_t at[MAP_GROUP];
             place_values(ranges, row, from, count, at);
             for (size_t i = 0; i < count; i++) {
-                ranges->used[at[i]] = 1;
+                used[at[i]] = 1;
             }
         }
     }
-    for (uint64_t i = 0; i < ranges->total; i++) {
-        ranges->distinct += ranges->used[i];
+    const size_t total = (size_t)ranges->total;
+    uint64_t distinct = 0;
+    for (size_t i = 0; i < total; i++) {
+        distinct += used[i];
     }
+    ranges->distinct = distinct;
     return DZ_OK;
 }
 

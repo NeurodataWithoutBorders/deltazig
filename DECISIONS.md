@@ -237,7 +237,7 @@ In the median, a recording was encoded at 0.65 times the speed without value map
 
 ## Estimating the saving of a value map from a sample (January 1, 2027)
 
-**Chosen.** Without a predictor, the encoder first estimates what a value map would save from one row in 16, or from at least 512 rows in a shorter chunk, and looks for a map only if the estimate is at least 8%. Before this change, it scanned every value of every chunk, and encoded 4096 rows with and without ranks wherever they were expected to save 0.3%. A map still has to save 10% in the comparison of the encoded rows. Chunks of fewer than 1024 rows are scanned in full. The format does not change.
+**Chosen.** Without a predictor, the encoder first estimates what a value map would save from one row in 16, or from at least 512 rows in a shorter chunk, and looks for a map only if the estimate is at least 8%. Before this change, it scanned every value of every chunk, and encoded 4096 rows with and without ranks wherever they were expected to save 0.3%. A map still has to save 10% in the comparison of the encoded rows. Chunks of fewer than 2048 rows are scanned in full. The format does not change.
 
 **Measurements.** The 18 chunks of "Value maps and prediction" were timed again on the same kind of Xeon, with the C library at commit 07d8c71 ([`results/chunk_timing_default.csv`](https://github.com/rly/ephys-lossless-compression/blob/a800a7c/results/chunk_timing_default.csv)).
 
@@ -250,7 +250,20 @@ In the median, a recording was encoded at 0.65 times the speed without value map
 
 In the median, encoding takes 1.06 times as long as without value maps, against 1.8 times before this change. Three chunks take longer, because their estimate is above 8%: the two from rescaled recordings, at 1.7 and 4.0 times, and the one of allen-vc-715093703-ap, which was re-referenced before it was stored, at 2.0 times.
 
-On 90 of the 94 recordings of the shared benchmark, every segment has the size that it had before this change, and every chunk was decoded and compared with its values. The other four, which are stored in large archives, were not run: steinmetz-motion1-np1-ap, steinmetz-motion2-np2-ap, steinmetz-motion3-np2-ap and sharf-organoid60-ap. They had no value map before, and the estimate can only leave a map out. From all the rows of a chunk, the estimate is at least 24% on each of the 19 rescaled recordings, which is three times the cutoff.
+On all 94 recordings of the shared benchmark, every segment has the size that it had before this change, and every chunk was decoded and compared with its values. From all the rows of a chunk, the estimate is at least 24% on each of the 19 rescaled recordings, which is three times the cutoff.
+
+With the harness of the shared benchmark and libzstd 1.6.0 on an Apple M1 Pro, the medians over the 94 recordings were as follows ([`results/raw`](https://github.com/rly/ephys-lossless-compression/tree/0004f9c/results/raw)). The first row is commit 5e2a820, from before the choice of axes, and the next two are 6cd01a3, which scanned only chunks of fewer than 1024 rows in full.
+
+| | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|
+| Neither value maps nor prediction | 1783 | 1124 |
+| The default | 1807 | 1052 |
+| With prediction | 1140 | 222 |
+| pcodec, level 12 | 776 | 128 |
+
+In the median, a recording was encoded at 0.91 times the speed without value maps, against 0.65 times before this change.
+
+The limit was raised from 1024 to 2048 rows after that run, in which four LFP recordings with chunks of 1000 and 1250 rows were encoded at 0.76 to 0.83 times the speed from before this change. In a chunk of 1250 rows, the sample is half of the rows. It takes nearly as long as the scan, and shows gaps that the whole chunk does not have, so that the scan follows. On the Xeon, chunks of 1250 rows from three of these recordings took 46% to 54% longer to encode than before this change at commit 6cd01a3, and at most 1% longer with the limit of 2048 rows. The fourth has chunks of 1000 rows, which are not sampled. Its chunks took 16% longer, because the compiler generated slower code for the scan, which the same commit corrects.
 
 **Reason.** Values that no row of the chunk has are in no sample either, so the sample seldom hides the gaps that a map removes. Where it finds gaps that are not there, the scan of the whole chunk follows, and costs only time. The rows are not evenly spaced, because a sample with the period of the data could hold only rows of one kind.
 

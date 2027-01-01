@@ -1597,7 +1597,7 @@ static int compress_section(dz_context *context, const uint8_t *content, size_t 
 #define MAP_ALONE_SAVING 0.1
 /* A map that is expected to save less than this is not tried in such a chunk, if the chunk has enough rows for a sample. */
 #define MAP_ALONE_EXPECTED_LEAST 0.08
-#define MAP_SAMPLED_LEAST_ROWS (2 * MAP_SAMPLE_ROWS)
+#define MAP_SAMPLED_LEAST_ROWS (4 * MAP_SAMPLE_ROWS)
 /* With a predictor, which a writer turns on for short chunks, ranks are used if the chunk without them is longer by this much. */
 #define RANKS_GAIN 0.015
 /* Ranks that are expected to save less than this are not tried, in chunks of at least RANKS_LONG_CHUNK rows. */
