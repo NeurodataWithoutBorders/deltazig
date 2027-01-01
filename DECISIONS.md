@@ -181,16 +181,48 @@ In a chunk of 12,000 rows or more, the encoder judges ranks on 4096 rows, which 
 | | Length, 94 recordings | Length, 29 AP-band recordings | Decoding of the 29, MB/s | Encoding of the 29, MB/s |
 |---|---|---|---|---|
 | Neither value maps nor prediction | 100% | 100% | 2512 | 1623 |
-| Value maps (the default) | 92.8% | 99.0% | 1958 | 862 |
+| Value maps, ranks from 1.5% | 92.8% | 99.0% | 1958 | 862 |
 | Value maps and prediction | 88.0% | 92.3% | 1251 | 238 |
 
 **Reason.** In the median, prediction halves the decoding speed of AP-band recordings and encoding takes nearly 7 times as long, for chunks that are 8% shorter. Whether that is worth it depends on how the data are used, which the encoder cannot know. An archive, whose files are written once and often read over a network, gains from it. A program that reads raw data many times from a fast local disk, for example to train a model, or that reads many small parts at random, loses. Value maps alone give most of the gain on the recordings that gain the most, those that were rescaled before they were stored. When the writer decides, the chunks of one dataset also decode at similar speeds.
 
-**What the value maps cost.** They are used on 36 of the 94 recordings. On 19 of these, which were rescaled before they were stored, they make the chunks 18% to 43% shorter. On 16 others they save 0.2% to 6.4%, and on buzsaki-yutamouse33-96 they cost 0.7%. None of the 29 recordings timed on the M1 Pro was rescaled. The 11 of them that have value maps are 0.3% to 6.4% shorter, and decode at 0.60 to 0.85 times the speed without them. The other 18 decode as fast as without them. Whether ranks should have to save more than 1.5% is open.
+**What the value maps cost.** They are used on 36 of the 94 recordings. On 19 of these, which were rescaled before they were stored, they make the chunks 18% to 43% shorter. On 16 others they save 0.2% to 6.4%, and on buzsaki-yutamouse33-96 they cost 0.7%. None of the 29 recordings timed on the M1 Pro was rescaled. The 11 of them that have value maps are 0.3% to 6.4% shorter, and decode at 0.60 to 0.85 times the speed without them. The other 18 decode as fast as without them. The next entry therefore raises the threshold.
 
-**Cost.** With the default, 40 of the 94 recordings have a lower ratio than with pcodec 12, by 10% on zenodo-14449576-np2, 5.8% on jazayeri-perle-lf and at most 4.1% on the others. With prediction, nine do. On the 19 excerpts of images and maps, the harmonic mean ratio is 2.144 with the default and 2.265 with prediction.
+**Cost.** With the value maps of the table and no prediction, 40 of the 94 recordings have a lower ratio than with pcodec 12, by 10% on zenodo-14449576-np2, 5.8% on jazayeri-perle-lf and at most 4.1% on the others. With prediction, nine do. On the 19 excerpts of images and maps, the harmonic mean ratio is 2.144 without prediction and 2.265 with it.
 
 **Rejected.** Mode 2 by default wherever it makes a chunk at least 2% shorter, as before this change. Mode 2 by default with a higher threshold, such as 5% or 10%. The encoder would still have to fit a predictor to most chunks to know what it saves, and the chunks of one recording could decode at very different speeds. pcodec makes a similar choice: its automatic choice of a delta encoding leaves out its linear prediction (`Conv1`) "due to decompression performance costs" ([pco 1.1.0](https://docs.rs/crate/pco/1.1.0/source/src/chunk_config.rs)).
+
+## Value maps have to save 10% by default (January 1, 2027)
+
+**Chosen.** Without a predictor, the encoder uses a value map only in a chunk that it makes at least 10% shorter, judged on a sample of the rows. Before this change, ranks had to save about 1.5%, and the step map was used wherever one was found. With a predictor, which a writer turns on for the shortest chunks, those rules still apply. The format does not change, and the threshold can change until version 1.0.
+
+**Measurements** (the C library at commit 2164d3b with libzstd 1.5.7, on the 36 recordings of the shared benchmark that had value maps before this change, with [`scripts/library_ratios.py`](https://github.com/rly/ephys-lossless-compression/blob/6ba1b78/scripts/library_ratios.py) and [`results/library_ratios_default.csv`](https://github.com/rly/ephys-lossless-compression/blob/6ba1b78/results/library_ratios_default.csv)). Every chunk was decoded and compared with its values. The chunks of the other 58 recordings do not change. These are harmonic mean ratios.
+
+| Recordings | Neither value maps nor prediction | Ranks from 1.5% | Maps from 10% (the default) | With prediction | pcodec, level 12 |
+|---|---|---|---|---|---|
+| Neuropixels 1.0 AP band (24) | 3.239 | 3.574 | 3.522 | 3.839 | 3.343 |
+| Neuropixels LF band (9) | 3.036 | 4.253 | 4.223 | 4.573 | 3.390 |
+| Neuropixels 2.0 AP band, 14-bit, rescaled when saved (8) | 1.891 | 2.387 | 2.387 | 2.505 | 2.139 |
+| All (94) | 2.805 | 3.024 | 3.012 | 3.188 | 2.870 |
+
+With the new threshold, the 19 recordings that were rescaled before they were stored have a value map in every chunk, and no other recording has one. No segment is longer than without value maps.
+
+The 18 chunks of "Value maps and prediction" were timed again on the same Xeon ([`results/chunk_timing_default.csv`](https://github.com/rly/ephys-lossless-compression/blob/6ba1b78/results/chunk_timing_default.csv)). Two of them, from rescaled recordings, have a value map, and decode at 1.26 and 2.09 times the speed without it. The other 16 are as long as without value maps.
+
+| | Harmonic mean ratio | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|---|
+| Neither value maps nor prediction | 2.839 | 1605 | 971 |
+| The default | 2.923 | 1541 | 524 |
+| With prediction | 3.169 | 1091 | 180 |
+| pcodec, level 12 | 2.834 | 665 | 72 |
+
+Encoding takes 1.8 times as long as without value maps in the median, because the encoder still looks for one in every chunk. The default has not been timed on the M1 Pro. None of the 29 recordings timed there was rescaled, so their chunks are those without value maps, which decoded at 2512 MB/s in the median.
+
+**Reason.** On the recordings that were not rescaled, ranks saved at most 6.4% and lowered the decoding speed by up to 40%, which is the trade that made prediction opt-in. On the two rescaled chunks that were timed, the step map raised the decoding speed, because zstd has less to decode. No recording saves between 6.4% and 17%, so any threshold in that range makes the same choice for each of them.
+
+**Cost.** The harmonic mean ratio of the 94 recordings is 0.4% lower than with ranks from 1.5%. 47 of them have a lower ratio than with pcodec 12, in place of 40, by 10% on zenodo-14449576-np2 and jazayeri-perle-lf and at most 4.1% on the others.
+
+**Rejected.** The same threshold when prediction is on, because a writer who turns it on has chosen short chunks over speed.
 
 ## Choices of the encoder for few columns (December 30, 2026)
 
