@@ -216,7 +216,18 @@ The 18 chunks of "Value maps and prediction" were timed again on the same Xeon (
 | With prediction | 3.169 | 1091 | 180 |
 | pcodec, level 12 | 2.834 | 665 | 72 |
 
-Encoding takes 1.8 times as long as without value maps in the median, because the encoder still looks for one in every chunk. The default has not been timed on the M1 Pro. None of the 29 recordings timed there was rescaled, so their chunks are those without value maps, which decoded at 2512 MB/s in the median.
+Encoding takes 1.8 times as long as without value maps in the median, because the encoder still looks for one in every chunk. None of the 29 recordings timed on the M1 Pro for "Value maps and prediction" was rescaled, so their chunks are those without value maps, which decoded at 2512 MB/s in the median.
+
+On all 94 recordings, with the harness of the shared benchmark and libzstd 1.6.0 on an Apple M1 Pro, the medians over the recordings were as follows ([`results/raw`](https://github.com/rly/ephys-lossless-compression/tree/908b081/results/raw)). These speeds are for other recordings than those of the table of the 29, and were measured in another way, so the two cannot be compared. The first row is commit 5e2a820, from before the choice of axes, and the next two are c532b73.
+
+| | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|
+| Neither value maps nor prediction | 1783 | 1124 |
+| The default | 1841 | 719 |
+| With prediction | 1148 | 227 |
+| pcodec, level 12 | 776 | 128 |
+
+In the median, a recording was encoded at 0.65 times the speed without value maps.
 
 **Reason.** On the recordings that were not rescaled, ranks saved at most 6.4% and lowered the decoding speed by up to 40%, which is the trade that made prediction opt-in. On the two rescaled chunks that were timed, the step map raised the decoding speed, because zstd has less to decode. No recording saves between 6.4% and 17%, so any threshold in that range makes the same choice for each of them.
 
