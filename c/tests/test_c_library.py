@@ -643,14 +643,32 @@ def test_predictor_is_left_out_if_it_does_not_help(context):
 
 
 def test_ranks_are_judged_on_rows_from_the_whole_chunk(context):
-    """Only the middle 2048 of 60,000 rows skip values, so ranks would shorten the chunk by 1.3%, less than the 1.5% they need."""
+    """Only the middle 2048 of 60,000 rows skip values, so ranks would shorten the chunk by 1.3%, less than the 1.5% they need where the predictor is turned on."""
     rng = np.random.default_rng(32)
     array = rng.normal(0, 30, size=(60_000, 4)).round().astype(np.int64).clip(-120, 120)
     values_with_gaps = 1000 + np.cumsum(rng.integers(1, 6, size=241))
     middle = slice(28_976, 31_024)
     array[middle] = values_with_gaps[array[middle] + 120]
-    chunk = c_encode(context, array.astype(np.int16), value_map=-1)
+    chunk = c_encode(context, array.astype(np.int16), value_map=-1, predictor=-1)
     assert ref.parse_header(chunk).value_map == 0
+
+
+def every_fourth_value_skipped(codes):
+    return codes + codes // 3
+
+
+@pytest.mark.parametrize("gaps, value_map", [(every_fourth_value_skipped, 1), (lambda codes: 4 * codes, 2)])
+def test_value_maps_need_a_large_gain_without_a_predictor(context, gaps, value_map):
+    """
+    Each map, ranks and the step map, makes the chunk of noise less than 10% shorter, or longer. It is left out of a chunk
+    without a predictor, whose decoding it would make slower, and used where the predictor is turned on.
+    """
+    codes = np.random.default_rng(34).normal(0, 40, size=(3000, 20)).round().astype(np.int16)
+    array = gaps(codes)
+    chunk = c_encode(context, array, value_map=-1)
+    assert ref.parse_header(chunk).value_map == 0
+    assert chunk == c_encode(context, array)
+    assert ref.parse_header(c_encode(context, array, value_map=-1, predictor=-1)).value_map == value_map
 
 
 def test_sections_keep_the_size_bound(context):

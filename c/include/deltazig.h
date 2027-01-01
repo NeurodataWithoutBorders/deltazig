@@ -190,7 +190,8 @@ typedef struct dz_encode_options {
      * allocates up to two copies of the chunk, or three for uint16, and most of
      * its time goes to their choice.
      */
-    int value_map; /* DZ_VALUE_MAP_NONE, or DZ_VALUE_MAP_AUTO for the choice of section 8 */
+    int value_map; /* DZ_VALUE_MAP_NONE, or DZ_VALUE_MAP_AUTO for the choice of section 8, which uses a map for a smaller
+                      gain if predictor is not DZ_PREDICTOR_OFF */
     int predictor; /* DZ_PREDICTOR_OFF, DZ_PREDICTOR_ON for mode 2 in every tile, whatever mode is, or
                       DZ_PREDICTOR_TRIAL to compare mode 2 with mode on the first tile, in a chunk of at least 64 columns,
                       or of 96 if its values are short (SPEC.md, section 8) */

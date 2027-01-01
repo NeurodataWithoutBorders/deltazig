@@ -1589,7 +1589,13 @@ static int compress_section(dz_context *context, const uint8_t *content, size_t 
     return ZSTD_isError(*length) ? DZ_ERROR_ZSTD_COMPRESS : DZ_OK;
 }
 
-/* Ranks are used if they shorten the chunk by at least this much, because undoing them takes about a third of the decode time. */
+/*
+ * A value map is used in a chunk without a predictor if it makes the chunk at
+ * least this much shorter, because undoing ranks takes about a third of the
+ * decode time.
+ */
+#define MAP_ALONE_SAVING 0.1
+/* With a predictor, which a writer turns on for short chunks, ranks are used if the chunk without them is longer by this much. */
 #define RANKS_GAIN 0.015
 /* Ranks that are expected to save less than this are not tried, in chunks of at least RANKS_LONG_CHUNK rows. */
 #define RANKS_EXPECTED_LEAST 0.003
@@ -1616,14 +1622,14 @@ static int encode_values(dz_context *context, const void *values, uint8_t dtype,
                          size_t *chunk_size);
 
 /*
- * Whether the ranks whose codes ranges holds shorten the chunk enough, by
- * encoding a sample of its rows with and without them, with no signals in the
+ * Whether the value map whose codes ranges holds shortens the chunk enough, by
+ * encoding a sample of its rows with and without it, with no signals in the
  * predictor, which take most of the time of the fit. weights is
  * WEIGHTS_SHARED if the chunk has one set of weights. map_length is the length
- * of the frame of the section of the ranks. Returns 0 or 1, or a negative
+ * of the frame of the section of the map. Returns 0 or 1, or a negative
  * status code.
  */
-static int ranks_shorten(const int16_t *x, size_t rows, size_t columns, const column_ranges *ranges, size_t map_length,
+static int map_shortens(const int16_t *x, size_t rows, size_t columns, const column_ranges *ranges, size_t map_length,
                          const dz_encode_options *options, enum weight_choice weights) {
     const size_t tried = rows < RANKS_LONG_CHUNK ? rows : RANKS_TRIED_ROWS;
     const size_t parts = tried < rows ? RANKS_TRIED_PARTS : 1;
@@ -1664,9 +1670,13 @@ static int ranks_shorten(const int16_t *x, size_t rows, size_t columns, const co
         return status;
     }
     const double scale = (double)rows / (double)tried;
+    const double mapped = (double)with * scale + (double)map_length;
+    if (options->predictor == DZ_PREDICTOR_OFF) {
+        return mapped <= (1 - MAP_ALONE_SAVING) * (double)without * scale;
+    }
     /* Ranks can be what makes shared weights pay, so in a chunk that has them, both together need the gain of shared weights. */
     const double gain = weights == WEIGHTS_SHARED ? SHARED_PREDICTOR_GAIN : RANKS_GAIN;
-    return (double)without * scale >= (1 + gain) * ((double)with * scale + (double)map_length);
+    return (double)without * scale >= (1 + gain) * mapped;
 }
 
 /*
@@ -1697,13 +1707,17 @@ static int choose_map(dz_context *context, const int16_t *x, size_t rows, size_t
     int kind = found == 1 ? DZ_VALUE_MAP_STEP : DZ_VALUE_MAP_NONE;
     if (found == 1) {
         found = compress_section(context, content, size, &sections->map_frame, &sections->map_length);
+        if (found == DZ_OK && options->predictor == DZ_PREDICTOR_OFF) {
+            found = map_shortens(x, rows, columns, &ranges, sections->map_length, options, weights);
+            kind = found == 1 ? DZ_VALUE_MAP_STEP : DZ_VALUE_MAP_NONE;
+        }
     } else if (found == 0) {
         const int few = ranges.distinct <= rows * columns / RANKS_VALUES_PER_ENTRY;
         if (few && (rows < RANKS_LONG_CHUNK || expected_saving(x, rows, columns, &ranges) >= RANKS_EXPECTED_LEAST)) {
             write_ranks(&ranges, columns, content);
             found = compress_section(context, content, ranks_size, &sections->map_frame, &sections->map_length);
             if (found == DZ_OK) {
-                found = ranks_shorten(x, rows, columns, &ranges, sections->map_length, options, weights);
+                found = map_shortens(x, rows, columns, &ranges, sections->map_length, options, weights);
             }
             if (found == 1) {
                 kind = DZ_VALUE_MAP_RANKS;
