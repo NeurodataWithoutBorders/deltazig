@@ -216,7 +216,7 @@ The 18 chunks of "Value maps and prediction" were timed again on the same Xeon (
 | With prediction | 3.169 | 1091 | 180 |
 | pcodec, level 12 | 2.834 | 665 | 72 |
 
-Encoding takes 1.8 times as long as without value maps in the median, because the encoder still looks for one in every chunk. None of the 29 recordings timed on the M1 Pro for "Value maps and prediction" was rescaled, so their chunks are those without value maps, which decoded at 2512 MB/s in the median.
+Encoding takes 1.8 times as long as without value maps in the median, because the encoder scans every chunk for one, which the next entry changes. None of the 29 recordings timed on the M1 Pro for "Value maps and prediction" was rescaled, so their chunks are those without value maps, which decoded at 2512 MB/s in the median.
 
 On all 94 recordings, with the harness of the shared benchmark and libzstd 1.6.0 on an Apple M1 Pro, the medians over the recordings were as follows ([`results/raw`](https://github.com/rly/ephys-lossless-compression/tree/908b081/results/raw)). These speeds are for other recordings than those of the table of the 29, and were measured in another way, so the two cannot be compared. The first row is commit 5e2a820, from before the choice of axes, and the next two are c532b73.
 
@@ -234,6 +234,27 @@ In the median, a recording was encoded at 0.65 times the speed without value map
 **Cost.** The harmonic mean ratio of the 94 recordings is 0.4% lower than with ranks from 1.5%. 47 of them have a lower ratio than with pcodec 12, in place of 40, by 10% on zenodo-14449576-np2 and jazayeri-perle-lf and at most 4.1% on the others.
 
 **Rejected.** The same threshold when prediction is on, because a writer who turns it on has chosen short chunks over speed.
+
+## Estimating the saving of a value map from a sample (January 1, 2027)
+
+**Chosen.** Without a predictor, the encoder first estimates what a value map would save from one row in 16, or from at least 512 rows in a shorter chunk, and looks for a map only if the estimate is at least 8%. Before this change, it scanned every value of every chunk, and encoded 4096 rows with and without ranks wherever they were expected to save 0.3%. A map still has to save 10% in the comparison of the encoded rows. Chunks of fewer than 1024 rows are scanned in full. The format does not change.
+
+**Measurements.** The 18 chunks of "Value maps and prediction" were timed again on the same kind of Xeon, with the C library at commit 07d8c71 ([`results/chunk_timing_default.csv`](https://github.com/rly/ephys-lossless-compression/blob/a800a7c/results/chunk_timing_default.csv)).
+
+| | Harmonic mean ratio | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|---|
+| Neither value maps nor prediction | 2.839 | 1649 | 921 |
+| The default | 2.923 | 1656 | 876 |
+| With prediction | 3.169 | 1064 | 168 |
+| pcodec, level 12 | 2.834 | 626 | 68 |
+
+In the median, encoding takes 1.06 times as long as without value maps, against 1.8 times before this change. Three chunks take longer, because their estimate is above 8%: the two from rescaled recordings, at 1.7 and 4.0 times, and the one of allen-vc-715093703-ap, which was re-referenced before it was stored, at 2.0 times.
+
+On 90 of the 94 recordings of the shared benchmark, every segment has the size that it had before this change, and every chunk was decoded and compared with its values. The other four, which are stored in large archives, were not run: steinmetz-motion1-np1-ap, steinmetz-motion2-np2-ap, steinmetz-motion3-np2-ap and sharf-organoid60-ap. They had no value map before, and the estimate can only leave a map out. From all the rows of a chunk, the estimate is at least 24% on each of the 19 rescaled recordings, which is three times the cutoff.
+
+**Reason.** Values that no row of the chunk has are in no sample either, so the sample seldom hides the gaps that a map removes. Where it finds gaps that are not there, the scan of the whole chunk follows, and costs only time. The rows are not evenly spaced, because a sample with the period of the data could hold only rows of one kind.
+
+**Rejected.** Choosing the map once for a recording, which would be state shared between chunks (see "Choosing the mode without state shared between chunks"). One row in 8, which took about 1 ms longer for each chunk of 30,000 × 384 values. A cutoff of 6%, which the estimates of one 14-bit recording exceeded.
 
 ## Choices of the encoder for few columns (December 30, 2026)
 
