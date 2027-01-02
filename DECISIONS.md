@@ -96,6 +96,8 @@ When the rule gives s = 0 for the first tile of a chunk, the trial of the split 
 
 ## Mean prediction is not in version 0.1 (December 19, 2026)
 
+*Reversed in part by "Value maps and prediction" (December 30, 2026), which defines mode 2 as prediction from chosen taps. Mode 3 is reserved.*
+
 **Chosen.** Version 0.1 defines modes 0 and 1. The mode values 2 and 3 are reserved, so that mean prediction across columns can be added in a later minor version. Its draft definition is in sections 5.2 and 5.3 of [`SPEC.md` at commit dc17496](https://github.com/NeurodataWithoutBorders/deltazig/blob/dc17496/SPEC.md): mode 2 predicts each column from the mean of the columns before it, and mode 3 does the same within interleaved groups of columns, such as the channels that a Neuropixels 1.0 probe converts in the same time slot. That draft put the two 16-bit parameters of mode 3 in bytes 20 to 23 of the header, which hold haar_axes ("The difference axis and the Haar axes"), so mode 3 would need another place for them.
 
 **Measurements** (ephys-lossless-compression, [`explored/README.md`](https://github.com/rly/ephys-lossless-compression/blob/5af88e1/explored/README.md), "Mean modes in deltazig"). The blosc2-deltazig prototype implements both modes. On 38 recordings, a choice among the four modes gave the same ratio as the choice between modes 0 and 1 on all but three: dwiel-np07-ap rose by 20% (from 2.79 to 3.34), ibl-cshl047-ap by 1.7% and mohapatra-m509-ap by 0.6%. On recordings whose values lie on a grid, the mean modes lowered the ratio by 19% to 29%, and the trials did not choose them. Blocks in the mean modes were decoded at a median of about 1.0 GB/s, against 1.6 GB/s for mode 0 in the same session. The gain on dwiel-np07-ap comes from noise tied to the probe's sampling slots. On the other recordings, the Haar mode already removed what a mean would.
@@ -104,11 +106,225 @@ When the rule gives s = 0 for the first tile of a chunk, the trial of the split 
 
 ## Recovering the codes of values on a grid (December 20, 2026)
 
-**Open.** The format does not model values on a grid. Whether it should is open question 6 of `SPEC.md` section 11, and it should be decided after a C implementation of the recovery measured below has been timed. The script fits each channel's step on the first chunk of a recording, which is state shared between chunks (see "Choosing the mode without state shared between chunks"), so the C implementation has to fit the step on each chunk.
+*Decided by "Value maps and prediction" (December 30, 2026), which adds a step and an offset for each column, with a list of exceptions in place of a plane of corrections.*
+
+**Open.** The format does not model values on a grid. Whether it should was open question 6 of `SPEC.md` section 11, and it was to be decided after a C implementation of the recovery measured below had been timed. "Value maps and prediction" answers it. The script fits each channel's step on the first chunk of a recording, which is state shared between chunks (see "Choosing the mode without state shared between chunks"), so the C implementation has to fit the step on each chunk.
 
 **Measurements** (ephys-lossless-compression [`scripts/grid_codes.py`](https://github.com/rly/ephys-lossless-compression/blob/7ec0f72/scripts/grid_codes.py) and [`results/grid_codes.csv`](https://github.com/rly/ephys-lossless-compression/blob/7ec0f72/results/grid_codes.csv), 30 chunks of one second from each recording, the C library at commit 12b738d with libzstd 1.6.0). The Allen Institute and AIND recordings were written by Open Ephys, which stores each value as the 10-bit or 14-bit code times the channel's step in units of 0.195 µV, rounded. The values of the Allen LF files that were checked were truncated toward zero instead (ephys-lossless-compression [commit d51badf](https://github.com/rly/ephys-lossless-compression/commit/d51badf)), so on a channel whose values cross zero, the values on one side of zero lie on a grid shifted by one unit. The step differs between the channels of a probe because of each channel's gain calibration, so the script fits a step for each channel on the first chunk and an offset for each channel in each chunk. It replaces each value by its code, recomputes the value from the code with the step and offset in fixed point with 20 fraction bits, and stores the difference from the original value in a plane of corrections. The codes and the corrections are each encoded with deltazig, and the step and offset add 8 bytes per channel. Each chunk keeps the shorter of this encoding and plain deltazig, plus one byte to say which. Every chunk was decoded back to its original values. On the 15 recordings whose values lie on a grid, the harmonic mean ratio rose from 2.11 to 2.78, against 2.49 for pcodec at level 12. The four AIND Neuropixels 1.0 recordings rose from 2.62 to 2.89 to between 3.45 and 3.58, the eight AIND Neuropixels 2.0 recordings from 1.76 to 2.00 to between 2.32 and 2.49, allen-vbn-1044385384-ap from 2.00 to 2.84, allen-dg-1187475832-ap from 2.45 to 3.45, and allen-vc-715093703-lf from 2.39 to 3.88. The fitted Neuropixels 1.0 steps differed from the nominal 625/52 by up to 0.1%, and with the nominal step for every channel, 13% of the values of allen-vbn-1044385384-ap needed a correction. With the fitted steps, between 0.001% and 1.5% of the values needed one. The values of allen-vc-715093703-ap do not lie on a grid, and every one of its chunks kept plain deltazig. The speed of the fit and of the decoder was not measured, because the script is written in Python. With the split ([`results/grid_codes.csv`](https://github.com/rly/ephys-lossless-compression/blob/81f56a0/results/grid_codes.csv) at commit 81f56a0, the C library at 5e2a820), plain deltazig gave 2.16 on the 15 recordings and the recovery 2.78. Four Allen LF files whose values lie on a grid were added to the benchmark later (commit e63b651), so the benchmark has 19 recordings on a grid, and the recovery has not been measured on those four.
 
 **Accepted risk.** Until the format models the grid, the ratio of deltazig with the split on the 15 recordings above is 13% lower than that of pcodec at level 12 (2.16 against 2.49). In the benchmark at commit 81f56a0, it is 10% lower on the 20 rescaled Neuropixels AP-band recordings, 14 of which have values on a grid (2.42 against 2.68), and 20% lower on the five Allen LF files (2.36 against 2.96). The Allen Institute and AIND publish large collections of such recordings.
+
+## Value maps and prediction (December 30, 2026)
+
+**Chosen.** Three additions for int16 chunks, each optional for the encoder (`SPEC.md`, sections 5.2 to 5.4 and 6.1). Ranks replace each value by its position among the values that its column uses in the chunk. The step map replaces it by a multiple of the column's step. Mode 2 predicts each value from 1 to 16 values in nearby columns of the same row and of the 4 rows before it, and from up to two signals that many columns share, with weights for each column. A shared signal is a weighted sum of what the prediction left in the columns converted earlier, so a decoder computes it from values that it has decoded. The parameters are stored in one or two sections after the shape, named by header bytes 9 and 10, which were required to be 0 before this change. The bytes of a chunk without them do not change. Decoding uses integer arithmetic only. The predictor of the encoder has 8 terms: 8 taps, 7 taps and one signal, or 6 taps and two. The bytes of a chunk with a predictor may differ between builds. The version stays at 0.1, because no data has been written to archives.
+
+**Measurements.** The sixth second (30,000 × 384 values) of the middle segment of each of 18 Neuropixels AP-band recordings of the shared benchmark, six of them from probes with 14 bits, with the C library at commit 24a4517, zstd level 1, libzstd 1.5.7, and one thread of a cloud Intel Xeon, as the median of 5 passes in which the builds took turns ([`scripts/chunk_timing.py`](https://github.com/rly/ephys-lossless-compression/blob/aa1a1b3/scripts/chunk_timing.py) and [`results/chunk_timing.csv`](https://github.com/rly/ephys-lossless-compression/blob/aa1a1b3/results/chunk_timing.csv)). "Before this change" is commit 3bea207. pcodec 1.1.0 at level 12 had the values of each channel together, and its times include the transpose.
+
+| | Harmonic mean ratio | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|---|
+| Before this change | 2.839 | 1618 | 918 |
+| Value maps and prediction | 3.169 | 1066 | 170 |
+| Value maps only | 2.937 | 1541 | 459 |
+| pcodec, level 12 | 2.834 | 618 | 67 |
+
+With both, the ratio rose on 17 chunks, by 3% to 42%, and is the same on allen-vc-715093703-ap. Every chunk decoded at least 1.32 times as fast as with pcodec, and encoded at least 1.8 times as fast. Encoding takes between 5 and 6 times as long as before this change, because the encoder computes covariances and tries a value map on every chunk.
+
+These are harmonic mean ratios on all segments of the 94 recordings of the shared benchmark at its commit [e50c846](https://github.com/rly/ephys-lossless-compression/tree/e50c846), with libzstd 1.5.7 ([`scripts/library_ratios.py`](https://github.com/rly/ephys-lossless-compression/blob/aa1a1b3/scripts/library_ratios.py) and [`results/library_ratios.csv`](https://github.com/rly/ephys-lossless-compression/blob/aa1a1b3/results/library_ratios.csv)). Every chunk was decoded and compared with its values. The C library was at commit b70c6a3 for 62 recordings and at 24a4517 for the 32 that were added to the benchmark later, and the two differ in one comment. The ratios of pcodec 12 are those of the published results of the benchmark.
+
+| Recordings | Before this change | Value maps and prediction | Value maps only | pcodec, level 12 |
+|---|---|---|---|---|
+| Neuropixels 1.0 AP band (24) | 3.239 | 3.839 | 3.574 | 3.343 |
+| Neuropixels 2.0 AP band, 12-bit (19) | 3.532 | 3.907 | 3.533 | 3.484 |
+| Neuropixels 2.0 AP band, 14-bit, as acquired (9) | 2.342 | 2.439 | 2.342 | 2.342 |
+| Neuropixels 2.0 AP band, 14-bit, rescaled when saved (8) | 1.891 | 2.505 | 2.387 | 2.139 |
+| Other Neuropixels AP band (3) | 3.582 | 3.795 | 3.582 | 3.577 |
+| Neuropixels LF band (9) | 3.036 | 4.573 | 4.253 | 3.390 |
+| LFP, other probes (5) | 2.112 | 2.136 | 2.112 | 1.927 |
+| Wideband, other probes (8) | 2.155 | 2.175 | 2.154 | 2.174 |
+| Single channels (3) | 3.453 | 3.500 | 3.500 | 3.496 |
+| Processed before storage (6) | 3.158 | 3.242 | 3.158 | 3.139 |
+| All (94) | 2.805 | 3.188 | 3.024 | 2.870 |
+
+With both, no segment has a lower ratio than before. With value maps only, the three segments of buzsaki-yutamouse33-96 are 0.7% longer than before, because the encoder uses the step map without comparing it with the values themselves, and no other segment is longer. With both, nine recordings have a lower ratio than with pcodec 12: allen-vc-715093703-ap, which was re-referenced before storage, by 4.1%, and eight others by 1.7% at most. Four of these are wideband recordings of other probes, two are single channels, one is an LF-band recording, and one has 64 channels.
+
+The encoder was developed on most of these recordings, so they are not an independent test of it. Of the 32 that were added later, prototypes had been measured on the 25 with Neuropixels 2.0. The other seven, with Neuropixels 1.0, were chosen before any of them was compressed, and were first measured after the predictor had been designed, although some thresholds of the encoder were set later, with timings that included them. On these seven, the harmonic mean ratio rose from 3.689 to 4.029 with both, by 4% to 16% for each recording, against 3.672 for pcodec 12.
+
+On one Apple M1 Pro, with the C library at commit c92330e, libzstd 1.6.0 and one thread, up to three chunks of one second were timed from each of 29 Neuropixels AP-band recordings ([`results/chunk_timing_m1.csv`](https://github.com/rly/ephys-lossless-compression/blob/aa1a1b3/results/chunk_timing_m1.csv)). These are medians over the recordings, and the harmonic mean of their ratios.
+
+| | Harmonic mean ratio | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|---|
+| Before this change | 3.205 | 2512 | 1623 |
+| Value maps and prediction | 3.474 | 1251 | 238 |
+| Value maps only | 3.238 | 1958 | 862 |
+| pcodec, level 12 | 3.163 | 762 | 141 |
+
+With both, every recording decoded at 1.18 to 2.35 times the speed of pcodec 12, and encoded at 1.23 to 2.67 times. Value maps and prediction together cost more speed there than on the Xeon: in the median, a recording decoded at 52% of the speed before the change, and encoding took nearly 7 times as long.
+
+The shared signals were studied on one chunk from each of the same 18 recordings, for nine of them another second, on which value maps and prediction give 3.172. They are used on 10 of these chunks. Without them, the harmonic mean ratio is 3.115, and the ratio of each of these chunks is 0.7% to 12% lower. If signals and S = 32 are used wherever they save anything, the harmonic mean ratio is 3.176, and the five chunks of 14-bit probes on which this raises the ratio, by 0.05% to 0.5%, decode 16% to 20% slower. The encoder therefore requires each to save about 0.25%.
+
+The scripts of the tables are in the shared benchmark. Those of the other comparisons in this entry, which needed builds with other choices of the encoder, are not public. Nobody else has rerun any of them, so by the rules of `AGENTS.md` they do not count as findings yet.
+
+In a chunk of 12,000 rows or more, the encoder judges ranks on 4096 rows, which it takes from four places in the chunk. The middle 4096 rows alone, which were used in the timing on the M1 Pro, gave an estimate of 2.1% on one chunk of ucl-al036-20200805-ap, a 14-bit recording with a large slow signal, on which ranks save 0.8%. With rows from four places, the estimate is 0.9%, so the chunk has no ranks. With its 384 columns and prediction, it decodes on the Xeon at 1.26 times the speed of pcodec 12, against 0.95 times with ranks.
+
+**Reason.** The columns that a probe converts at the same time share noise, which neither the time difference nor the Haar transform removes. Values that were rescaled before they were stored, and the codes of converters that skip values, leave gaps, on which a predictor would spend bits. The taps are given for each slot and not for each column so that the columns of a slot can be decoded in parallel. Weights and taps are stored in each chunk, so that no state is shared between chunks.
+
+**Rejected.** Ranks as the only value map, because the step map decodes faster on rescaled recordings at nearly the same ratio. On the two chunks that use it, ranks gave a ratio 1.7% lower and 2.0% higher, and decoded 28% and 13% slower. A step map as the only one, because the gaps of some converters do not lie on a grid. Weights that a decoder adapts from the values it has decoded, because errors of rounding would have to be equal on every machine. Requiring that equal input gives equal bytes on every build, because the weights are fitted in floating point.
+
+**Not measured.** The threshold of 1.5% for ranks was measured on a prototype only. The estimate of the length assumes normally distributed residuals, and how far it is from the actual length was not measured. The effect of prediction on LFP of probes other than Neuropixels, on which a prototype gave ratios 1% to 6% lower than modes 0 and 1, so that mode 2 is compared with them for each chunk.
+
+## Prediction is off by default (January 1, 2027)
+
+**Chosen.** The encoder looks for a value map by default, and fits a predictor only when the writer asks for it. When it does, the rules of "Value maps and prediction", "Choices of the encoder for few columns" and "One set of weights for all columns" decide for each chunk whether mode 2 is used. Before this change, they did so by default. The format does not change, so every decoder still has to support mode 2. The default can change until version 1.0.
+
+**Measurements** (from the tables of "Value maps and prediction"). The sizes are those of the harmonic mean ratios, and the speeds are medians on one thread of an Apple M1 Pro.
+
+| | Length, 94 recordings | Length, 29 AP-band recordings | Decoding of the 29, MB/s | Encoding of the 29, MB/s |
+|---|---|---|---|---|
+| Neither value maps nor prediction | 100% | 100% | 2512 | 1623 |
+| Value maps, ranks from 1.5% | 92.8% | 99.0% | 1958 | 862 |
+| Value maps and prediction | 88.0% | 92.3% | 1251 | 238 |
+
+**Reason.** In the median, prediction halves the decoding speed of AP-band recordings and encoding takes nearly 7 times as long, for chunks that are 8% shorter. Whether that is worth it depends on how the data are used, which the encoder cannot know. An archive, whose files are written once and often read over a network, gains from it. A program that reads raw data many times from a fast local disk, for example to train a model, or that reads many small parts at random, loses. Value maps alone give most of the gain on the recordings that gain the most, those in which a rescaling before storage left most integers unused. When the writer decides, the chunks of one dataset also decode at similar speeds.
+
+**What the value maps cost.** They are used on 36 of the 94 recordings. On 19 of these, in which a rescaling before storage left most integers unused, they make the chunks 18% to 43% shorter. On 16 others they save 0.2% to 6.4%, and on buzsaki-yutamouse33-96 they cost 0.7%. None of the 29 recordings timed on the M1 Pro was rescaled. The 11 of them that have value maps are 0.3% to 6.4% shorter, and decode at 0.60 to 0.85 times the speed without them. The other 18 decode as fast as without them. The next entry therefore raises the threshold.
+
+**Cost.** With the value maps of the table and no prediction, 40 of the 94 recordings have a lower ratio than with pcodec 12, by 10% on zenodo-14449576-np2, 5.8% on jazayeri-perle-lf and at most 4.1% on the others. With prediction, nine do. On the 19 excerpts of images and maps, the harmonic mean ratio is 2.144 without prediction and 2.265 with it.
+
+**Rejected.** Mode 2 by default wherever it makes a chunk at least 2% shorter, as before this change. Mode 2 by default with a higher threshold, such as 5% or 10%. The encoder would still have to fit a predictor to most chunks to know what it saves, and the chunks of one recording could decode at very different speeds. pcodec makes a similar choice: its automatic choice of a delta encoding leaves out its linear prediction (`Conv1`) "due to decompression performance costs" ([pco 1.1.0](https://docs.rs/crate/pco/1.1.0/source/src/chunk_config.rs)).
+
+## Value maps have to save 10% by default (January 1, 2027)
+
+**Chosen.** Without a predictor, the encoder uses a value map only in a chunk that it makes at least 10% shorter, judged on a sample of the rows. Before this change, ranks had to save about 1.5%, and the step map was used wherever one was found. With a predictor, which a writer turns on for the shortest chunks, those rules still apply. The format does not change, and the threshold can change until version 1.0.
+
+**Measurements** (the C library at commit 2164d3b with libzstd 1.5.7, on the 36 recordings of the shared benchmark that had value maps before this change, with [`scripts/library_ratios.py`](https://github.com/rly/ephys-lossless-compression/blob/6ba1b78/scripts/library_ratios.py) and [`results/library_ratios_default.csv`](https://github.com/rly/ephys-lossless-compression/blob/6ba1b78/results/library_ratios_default.csv)). Every chunk was decoded and compared with its values. The chunks of the other 58 recordings do not change. These are harmonic mean ratios.
+
+| Recordings | Neither value maps nor prediction | Ranks from 1.5% | Maps from 10% (the default) | With prediction | pcodec, level 12 |
+|---|---|---|---|---|---|
+| Neuropixels 1.0 AP band (24) | 3.239 | 3.574 | 3.522 | 3.839 | 3.343 |
+| Neuropixels LF band (9) | 3.036 | 4.253 | 4.223 | 4.573 | 3.390 |
+| Neuropixels 2.0 AP band, 14-bit, rescaled when saved (8) | 1.891 | 2.387 | 2.387 | 2.505 | 2.139 |
+| All (94) | 2.805 | 3.024 | 3.012 | 3.188 | 2.870 |
+
+With the new threshold, 19 of the 25 recordings that were rescaled before they were stored have a value map in every chunk, and no other recording has one. In these 19, the rescaling left most integers unused. The other six are from the open data of AIND (682745, 741753, 790025, 796263, 836656 and 890751). Before they were stored, their values were divided by 12 or 15, which nearly undid the earlier scaling. At most 6% of the integers in the range of a channel never occur, and a map has little to save. No segment is longer than without value maps.
+
+The 18 chunks of "Value maps and prediction" were timed again on the same Xeon ([`results/chunk_timing_default.csv`](https://github.com/rly/ephys-lossless-compression/blob/6ba1b78/results/chunk_timing_default.csv)). Two of them, from rescaled recordings, have a value map, and decode at 1.26 and 2.09 times the speed without it. The other 16 are as long as without value maps.
+
+| | Harmonic mean ratio | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|---|
+| Neither value maps nor prediction | 2.839 | 1605 | 971 |
+| The default | 2.923 | 1541 | 524 |
+| With prediction | 3.169 | 1091 | 180 |
+| pcodec, level 12 | 2.834 | 665 | 72 |
+
+Encoding takes 1.8 times as long as without value maps in the median, because the encoder scans every chunk for one, which the next entry changes. None of the 29 recordings timed on the M1 Pro for "Value maps and prediction" was rescaled, so their chunks are those without value maps, which decoded at 2512 MB/s in the median.
+
+On all 94 recordings, with the harness of the shared benchmark and libzstd 1.6.0 on an Apple M1 Pro, the medians over the recordings were as follows ([`results/raw`](https://github.com/rly/ephys-lossless-compression/tree/908b081/results/raw)). These speeds are for other recordings than those of the table of the 29, and were measured in another way, so the two cannot be compared. The first row is commit 5e2a820, from before the choice of axes, and the next two are c532b73.
+
+| | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|
+| Neither value maps nor prediction | 1783 | 1124 |
+| The default | 1841 | 719 |
+| With prediction | 1148 | 227 |
+| pcodec, level 12 | 776 | 128 |
+
+In the median, a recording was encoded at 0.65 times the speed without value maps.
+
+**Reason.** On the recordings other than these 19, ranks saved at most 6.4% and lowered the decoding speed by up to 40%, which is the trade that made prediction opt-in. On the two rescaled chunks that were timed, the step map raised the decoding speed, because zstd has less to decode. No recording saves between 6.4% and 17%, so any threshold in that range makes the same choice for each of them. The threshold was chosen on these recordings, so this does not show that it suits other data.
+
+**Cost.** The harmonic mean ratio of the 94 recordings is 0.4% lower than with ranks from 1.5%. 47 of them have a lower ratio than with pcodec 12, in place of 40, by 10% on zenodo-14449576-np2 and jazayeri-perle-lf and at most 4.1% on the others.
+
+**Rejected.** The same threshold when prediction is on, because a writer who turns it on has chosen short chunks over speed.
+
+## Estimating the saving of a value map from a sample (January 1, 2027)
+
+**Chosen.** Without a predictor, the encoder first estimates what a value map would save from one row in 16, or from at least 512 rows in a shorter chunk, and looks for a map only if the estimate is at least 8%. Before this change, it scanned every value of every chunk, and encoded 4096 rows with and without ranks wherever they were expected to save 0.3%. A map still has to save 10% in the comparison of the encoded rows. Chunks of fewer than 2048 rows are scanned in full. The format does not change.
+
+**Measurements.** The 18 chunks of "Value maps and prediction" were timed again on the same kind of Xeon, with the C library at commit 07d8c71 ([`results/chunk_timing_default.csv`](https://github.com/rly/ephys-lossless-compression/blob/a800a7c/results/chunk_timing_default.csv)).
+
+| | Harmonic mean ratio | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|---|
+| Neither value maps nor prediction | 2.839 | 1649 | 921 |
+| The default | 2.923 | 1656 | 876 |
+| With prediction | 3.169 | 1064 | 168 |
+| pcodec, level 12 | 2.834 | 626 | 68 |
+
+In the median, encoding takes 1.06 times as long as without value maps, against 1.8 times before this change. Three chunks take longer, because their estimate is above 8%: the two that get a value map, at 1.7 and 4.0 times, and the one of allen-vc-715093703-ap, which was re-referenced before it was stored, at 2.0 times.
+
+On all 94 recordings of the shared benchmark, every segment has the size that it had before this change, and every chunk was decoded and compared with its values. From all the rows of a chunk, the estimate is at least 24% on each of the 19 recordings that get a value map, which is three times the cutoff.
+
+With the harness of the shared benchmark and libzstd 1.6.0 on an Apple M1 Pro, the medians over the 94 recordings were as follows ([`results/raw`](https://github.com/rly/ephys-lossless-compression/tree/0004f9c/results/raw)). The first row is commit 5e2a820, from before the choice of axes, and the next two are 6cd01a3, which scanned only chunks of fewer than 1024 rows in full.
+
+| | Median decoding, MB/s | Median encoding, MB/s |
+|---|---|---|
+| Neither value maps nor prediction | 1783 | 1124 |
+| The default | 1807 | 1052 |
+| With prediction | 1140 | 222 |
+| pcodec, level 12 | 776 | 128 |
+
+In the median, a recording was encoded at 0.91 times the speed without value maps, against 0.65 times before this change.
+
+The limit was raised from 1024 to 2048 rows after that run, in which three LFP recordings with chunks of 1250 rows were encoded at 0.77 to 0.83 times the speed from before this change. In such a chunk, the sample is half of the rows. It takes nearly as long as the scan, and shows gaps that the whole chunk does not have, so that the scan follows. On the Xeon, chunks from these recordings took 46% to 54% longer to encode than before this change at commit 6cd01a3, and at most 1% longer at e119bc8, which has the limit of 2048 rows. On the M1 Pro, the 14 LF and LFP recordings were timed at both commits in alternation. The four with chunks of 1250 rows were encoded 1.09 to 1.18 times as fast at e119bc8, and the others at 0.97 to 1.05 times the speed.
+
+Commit e119bc8 also keeps the flags of the scan and their sum in local variables. On the Xeon, this removed a slowdown of 16% in chunks of 1000 rows, which are not sampled. On the M1 Pro, it made no measurable difference.
+
+**Reason.** Values that no row of the chunk has are in no sample either, so the sample seldom hides the gaps that a map removes. Where it finds gaps that are not there, the scan of the whole chunk follows, and costs only time. The rows are not evenly spaced, because a sample with the period of the data could hold only rows of one kind.
+
+**Rejected.** Choosing the map once for a recording, which would be state shared between chunks (see "Choosing the mode without state shared between chunks"). One row in 8, which took about 1 ms longer for each chunk of 30,000 × 384 values. A cutoff of 6%, which the estimates of one 14-bit recording exceeded.
+
+## Choices of the encoder for few columns (December 30, 2026)
+
+**Chosen.** Rules of the encoder when prediction is on, none of which changes the format. Mode 2 is not tried in chunks of fewer than 64 columns, nor in chunks of 64 to 95 columns whose middle rows take fewer than 6.25 bits for each value in the shorter of modes 0 and 1. In chunks of at most 192 columns, the predictor has S = 8 and W = 1, in place of a choice between S = 24 and 32 with W = 2. Mode 2 has to make the first tile at least 2% shorter than the best of modes 0 and 1.
+
+**Measurements.** The 18 chunks of the first table of "Value maps and prediction", cut to 64 to 112 of their 384 columns, on the same Xeon, as the median of 7 passes ([`results/chunk_timing_few_channels.csv`](https://github.com/rly/ephys-lossless-compression/blob/aa1a1b3/results/chunk_timing_few_channels.csv)). The speed is relative to pcodec 1.1.0 at level 12 on the same chunks.
+
+| Columns | Recordings | With these rules: decoding, ratio | Mode 2 in every chunk | Without mode 2 | pcodec 12: ratio |
+|---|---|---|---|---|---|
+| 64 | 12 with 12 bits | 1.61 to 2.82, 3.332 | 0.96 to 1.30, 3.621 | 1.63 to 2.82, 3.332 | 3.171 |
+| 64 | 6 with 14 bits | 0.95 to 1.05, 2.432 | 0.95 to 1.04, 2.432 | 1.59 to 2.27, 2.347 | 2.325 |
+| 80 | 12 with 12 bits | 1.73 to 3.07, 3.334 | 1.09 to 1.51, 3.632 | 1.74 to 3.09, 3.334 | 3.170 |
+| 80 | 6 with 14 bits | 1.05 to 1.22, 2.432 | 1.05 to 1.21, 2.432 | 1.75 to 2.52, 2.345 | 2.323 |
+| 96 | 12 with 12 bits | 1.34 to 2.39, 3.637 | 1.21 to 1.73, 3.644 | 1.83 to 3.42, 3.338 | 3.177 |
+| 96 | 6 with 14 bits | 1.14 to 1.35, 2.435 | 1.13 to 1.33, 2.435 | 1.85 to 2.61, 2.347 | 2.325 |
+| 112 | 12 with 12 bits | 1.38 to 2.41, 3.647 | 1.24 to 1.84, 3.654 | 1.89 to 3.51, 3.350 | 3.184 |
+| 112 | 6 with 14 bits | 1.21 to 1.45, 2.437 | 1.22 to 1.43, 2.437 | 1.89 to 2.53, 2.348 | 2.326 |
+
+In the 12 recordings with 12 bits, with 64 or 80 columns, the chunks that these rules give are 9% longer on average than those with mode 2, and decode 1.6 times as fast in the median.
+
+With 192 columns, a choice between S = 24 and 32 raised the harmonic mean ratio from 3.151 to 3.172, and by 3.5% at most, and lowered the median decoding speed from 1023 to 766 MB/s. The script of the comparison with 192 columns is not public. Nobody else has rerun any of these measurements, so by the rules of `AGENTS.md` they do not count as findings yet.
+
+**Reason.** Mode 2 is computed in vectors of 16 columns for each position of the slot period, so the time for a row does not fall in proportion to the number of columns. With S = 8, 128 columns fill the vectors, and 192 columns fill three quarters of them. zstd decodes long codes more slowly than short ones, so on the 14-bit recordings the prediction, which shortens them, costs a smaller part of the time.
+
+**Rejected.** Mode 2 for the 12-bit recordings with 64 to 95 columns, whose ratio it would raise, because some of them would then decode more slowly than with pcodec 12. Modes 0 and 1 for the 14-bit recordings with 64 to 95 columns, because their ratio would fall below that of pcodec 12 on five of the six. With 64 columns they decode at about the speed of pcodec 12, from 5% slower to 5% faster.
+
+**On an Apple M1 Pro**, nine recordings, three of them with 14 bits, decoded at these speeds relative to pcodec 12: 0.95 to 3.40 with 64 columns, 1.02 to 3.74 with 80, 1.06 to 1.52 with 96, and 1.05 to 1.59 with 112. With 64 columns, two of the 14-bit recordings are slower than pcodec 12, at 0.95 and 0.99 times its speed, and have a ratio 4.2% and 2.1% higher than without mode 2.
+
+## Value maps and prediction for uint16 (December 30, 2026)
+
+**Chosen.** A chunk of uint16 values may have a value map and a predictor, as one of int16 values may. If it has either, the encoder subtracts 2^15 from every value first, and the decoder adds it back last (`SPEC.md`, section 5). A chunk with neither is encoded as before this change.
+
+**Reason.** Satellite images and the images of many cameras are uint16. Predictions are limited to the range of int16, so values on both sides of 32,768, read as int16, would be predicted across a jump of 65,536. With 2^15 subtracted, the order of the values is kept, and the value maps, the fit and the arithmetic of the decoder are those of int16. A chunk of int16 values and one of the same values plus 32,768 as uint16 differ only in the element type of the header, and in the checksums if they have them.
+
+**Measurements** (up to 16 chunks of 1024 × 1024 for each of two Sentinel-2 L2A bands, whose values are below 10,000). The ratio rose from 1.947 to 2.027 (red) and from 1.805 to 1.843 (near infrared), which is that of the same values as int16. A predictor in every chunk gave 2.034 and 1.835. A Neuropixels chunk shifted to uint16 has the ratio of the int16 chunk, 3.983, against 3.536 without the change.
+
+**Rejected.** A second set of rules for unsigned values in the predictor and the step map, which would need kernels of their own. Subtracting 2^15 in every uint16 chunk, which would change the bytes of chunks that gain nothing from it.
+
+## A checksum of the values of each tile (December 30, 2026)
+
+**Chosen.** An optional checksum for each tile, in its directory entry: the lowest 32 bits of the XXH3 64-bit hash of the chunk's header and of the tile's decoded values (`SPEC.md`, section 6.2). It is off by default. Before this change, the option for checksums set the content checksum of each zstd frame, which leaves stored planes, zero planes and low bits without one. A decoder still verifies a zstd content checksum that it finds, and the encoder does not write any.
+
+**Reason.** Prediction computes each value from earlier ones, so damage spreads within a tile. A checksum of the values also detects a decoder that computes wrong values, which a checksum of the encoded bytes cannot. With one checksum for each tile, a reader that decodes some tiles can verify them. The header is in the hash because a change of the element type or of the difference axis can leave the bytes of the values as they are.
+
+**Cost** (the 18 chunks of "Value maps and prediction", on the same Xeon). Decoding took 5.9% longer in the median (4.4% to 8.0%), encoding 1.2% longer, and a chunk was 4 bytes longer for each tile of 1.5 MB. On an Apple M1 Pro, decoding took 3.9% longer in the median of 29 recordings, and 3.2% to 4.1% with 64 to 112 columns.
+
+**Rejected.** XXH64, which hashed 11.6 GB/s on a cloud Intel Xeon, against 20.9 GB/s for XXH3. CRC32C, which needs an instruction that WebAssembly does not have to be fast. A checksum of the whole chunk, which cannot be verified when some tiles are decoded. Leaving checksums to the containers, which have them for the encoded bytes only. XXH3 is a longer algorithm than either, but its author publishes a specification, and it has libraries for C, Python, Rust, Go, Java and JavaScript, so an author of a decoder does not have to write it.
+
+## Limits of a section that scale with the chunk (December 30, 2026)
+
+**Chosen.** The slot period S is at most the number of columns C, and the content of a step map or a predictor is at most the decoded size of the chunk, or 65,536 bytes if that is more (`SPEC.md`, sections 5.3 and 5.4).
+
+**Reason.** Before this change, a chunk of a few hundred bytes with one row could hold a predictor whose tables took a decoder more than 100 times the memory of the values. The limits follow the size of the data and not the number of channels of a probe, so they leave room for chunks of other kinds with many columns. The encoder's own predictors and step maps are below them, because it fits them only to chunks of at least 64 rows.
+
+**Rejected.** Fixed limits on C and S for chunks with a predictor, which would have excluded wide rows such as those of images.
 
 ## Choosing the mode without state shared between chunks (December 19, 2026)
 
@@ -165,3 +381,17 @@ When the rule gives s = 0 for the first tile of a chunk, the trial of the split 
 **Rejected.** diffzig (previous entry), because it is also hard to say.
 
 **Accepted risk.** The name can be read as that of a project written in the Zig programming language. Zig has a small user base, mostly of systems programmers, which is unlikely to overlap with the users of this format, and the zig in the name refers to zigzag encoding.
+
+## One set of weights for all columns (December 30, 2026)
+
+**Chosen.** A choice of the encoder when prediction is on, which does not change the format. In chunks of fewer than 4096 rows, the encoder can give every column the same weights (`SPEC.md`, section 8). Such weights have to make the first tile 3% shorter than modes 0 and 1 do, and weights for each column 2%. In a chunk with one set of weights, ranks also need 3%, in place of 1.5%.
+
+**Reason.** The columns of an image are alike, and weights for each column take 22 bytes per column, which a chunk of a few hundred rows does not win back. The chunk still stores the weights of every column, but zstd makes repeated ones short. The noisier tiles of images use a split, with which every mode decodes slowly, and mode 2 the most. Ranks can be what makes shared weights pay, so without the higher threshold for ranks, both together would be used for a gain below 3%.
+
+**Measurements** (up to 16 chunks from each of 19 excerpts of elevation, satellite images and climate data, with libzstd 1.5.7, [`scripts/image_compression.py`](https://github.com/rly/ephys-lossless-compression/blob/aa1a1b3/scripts/image_compression.py) and [`results/image_compression.csv`](https://github.com/rly/ephys-lossless-compression/blob/aa1a1b3/results/image_compression.csv)). With weights for each column only, the harmonic mean ratio is 2.148 (a build that is not public), and it is 2.265 with the choice. The ratio rose in 16 of the 19 excerpts, by 6.5% in the median of all 19 and by up to 28% (500 hPa geopotential of ERA5), and fell in none. That of pcodec 1.1.0 at level 12, in the better of two orders of the values, is 2.250, and deltazig has the higher ratio in 11 excerpts. Before the value maps and the prediction, the harmonic mean was 2.143.
+
+**The cost is decoding speed.** On the first chunk of each excerpt, on one thread of a cloud Intel Xeon, deltazig decoded at 0.53 to 0.89 times the speed of pcodec 12 on 11 of the 19, and at 1.10 to 1.83 times on the others. Without mode 2, it is slower on ten of these 11, at 0.66 to 0.95 times, because their tiles use a split. On an Apple M1 Pro, nine are slower than pcodec 12, at 0.64 to 0.96 times its speed, and the others decode at 1.07 to 1.55 times. Without mode 2, four are slower there, at 0.86 to just under 1 times.
+
+In 324 chunk shapes of 512 to 3072 rows from the 18 Neuropixels recordings, one set of weights raised the ratio by 0.09% in the geometric mean, and lowered it by more than 0.2% in 6 of them, by 2.1% at most.
+
+**Rejected.** A gain of 2% for one set of weights, which gives 2.268 on the excerpts, and a gain of 5%, which gives 2.257 and lowers the ratio of the Neuropixels chunk shapes by up to 5.7%. Trying both kinds of weights on the whole chunk, which would take longer to encode than a trial on 128 columns. Shared weights for more than 4096 columns, for which the encoder tries no predictor, have not been measured.

@@ -1,5 +1,7 @@
 c/build/
 c/build-asan/
+c/build-sse2/
+c/build-plain/
 __pycache__/
 c/build-fuzz/
 .pytest_cache/

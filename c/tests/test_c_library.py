@@ -25,6 +25,9 @@ class Info(ctypes.Structure):
         ("dtype", ctypes.c_uint8),
         ("ndim", ctypes.c_uint8),
         ("delta_axis", ctypes.c_uint8),
+        ("value_map", ctypes.c_uint8),
+        ("predictor", ctypes.c_uint8),
+        ("checksum", ctypes.c_uint8),
         ("haar_axes", ctypes.c_uint32),
         ("block_rows", ctypes.c_uint32),
         ("group_columns", ctypes.c_uint32),
@@ -41,10 +44,15 @@ class EncodeOptions(ctypes.Structure):
         ("block_rows", ctypes.c_uint32),
         ("mode", ctypes.c_int),
         ("zstd_level", ctypes.c_int),
-        ("zstd_checksum", ctypes.c_int),
+        ("checksum", ctypes.c_int),
         ("split", ctypes.c_int),
         ("delta_axis", ctypes.c_uint8),
         ("haar_axes", ctypes.c_uint32),
+        ("value_map", ctypes.c_int),
+        ("predictor", ctypes.c_int),
+        ("slot_period", ctypes.c_uint16),
+        ("slot_width", ctypes.c_uint16),
+        ("slot_first", ctypes.c_uint16),
     ]
 
 
@@ -93,7 +101,11 @@ def axes_options(delta_axis, haar_axes):
     return ref.NO_DELTA_AXIS if delta_axis is None else delta_axis, sum(1 << axis for axis in haar_axes or ())
 
 
-def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, split=-1, delta_axis=0, haar_axes=None):
+SLOT_FIRST_FIND = 65535
+
+
+def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, split=-1, delta_axis=0, haar_axes=None, value_map=0, predictor=0, slots=(0, 0, SLOT_FIRST_FIND)):
+    """The chunk of the C encoder, without a value map and a predictor, which the reference encoder does not choose, unless they are given."""
     array = np.ascontiguousarray(array.astype(array.dtype.newbyteorder("<")))
     shape = (ctypes.c_uint64 * array.ndim)(*array.shape)
     dtype_code = ref.code_from_dtype(array.dtype)
@@ -101,7 +113,7 @@ def c_encode(context, array, block_rows=0, mode=-1, level=1, checksum=0, split=-
     assert bound > 0
     out = ctypes.create_string_buffer(bound)
     size = ctypes.c_size_t()
-    options = EncodeOptions(block_rows, mode, level, checksum, split, *axes_options(delta_axis, haar_axes))
+    options = EncodeOptions(block_rows, mode, level, checksum, split, *axes_options(delta_axis, haar_axes), value_map, predictor, *slots)
     status = LIBRARY.dz_encode(context, array.ctypes.data, dtype_code, array.ndim, shape, ctypes.byref(options), out, bound, ctypes.byref(size))
     assert status == 0, status
     return out.raw[: size.value]
@@ -159,7 +171,23 @@ def test_decode_rows_checks_only_the_tiles_it_decodes(context):
     chunk = (CONFORMANCE / "invalid" / "zstd_last_tile.dzig").read_bytes()
     out = np.empty((5, 3), dtype="<i2")
     assert LIBRARY.dz_decode_rows(context, chunk, len(chunk), 0, 5, out.ctypes.data, out.nbytes, None) == 0
-    assert LIBRARY.dz_decode_rows(context, chunk, len(chunk), 5, 5, out.ctypes.data, out.nbytes, None) == -11
+    assert LIBRARY.dz_decode_rows(context, chunk, len(chunk), 5, 5, out.ctypes.data, out.nbytes, None) == -12
+
+
+def test_decode_rows_verifies_the_whole_tile(context):
+    """
+    A wrong value outside the rows asked for fails the checksum of their tile, and not that of another tile. No
+    test file has a range of rows to decode.
+    """
+    array = np.arange(120, dtype=np.int16).reshape(3, 20, 2) * 9
+    chunk = bytearray(ref.encode(array, block_rows=8, mode=0, split=0, delta_axis=1, checksum=True, code_plane=lambda plane: (0, plane)))
+    header = ref.parse_header(bytes(chunk))
+    chunk[ref.parse_directory(bytes(chunk), header)[1].offset + 7 * 6] ^= 1  # in row 15, the last of tile 1
+    out = np.zeros((3, 3, 2), dtype=np.int16)
+    for first, expected in ((0, 0), (5, 0), (9, -13), (6, -13), (17, 0)):
+        assert LIBRARY.dz_decode_rows(context, bytes(chunk), len(chunk), first, 3, out.ctypes.data, out.nbytes, None) == expected
+        if expected == 0:
+            assert np.array_equal(out, array[:, first : first + 3])
 
 
 def test_output_too_small(context):
@@ -184,7 +212,7 @@ def test_decode_rows_rejects_rows_outside_the_chunk(context):
 def test_encode_output_too_small(context):
     """A buffer one byte shorter than the encoded chunk is reported, and options NULL gives the default options."""
     array = generate_conformance.recording(np.random.default_rng(5), (3000, 16), "int16")
-    chunk = c_encode(context, array)
+    chunk = c_encode(context, array, value_map=-1, predictor=-1)
     shape = (ctypes.c_uint64 * 2)(*array.shape)
     code = ref.code_from_dtype(array.dtype)
     size = ctypes.c_size_t()
@@ -241,18 +269,15 @@ def test_encoder_round_trip(context, dtype):
     """Chunks written by the C encoder are decoded to their input by the reference decoder."""
     rng = np.random.default_rng(sum(map(ord, dtype)))
     cases = [((300, 5), 128), ((1000,), 0), ((77, 384), 0), ((40, 3, 7), 9), ((5, 1), 1), ((3000, 16), 0)]
-    frames = 0
     for shape, block_rows in cases:
         for array in (generate_conformance.recording(rng, shape, dtype), generate_conformance.extremes(rng, shape, dtype)):
             for mode in (-1, 0, 1):
                 for checksum in (0, 1):
                     chunk = c_encode(context, array, block_rows, mode, checksum=checksum)
                     assert np.array_equal(ref.decode(chunk), array), (shape, mode)
-                    for frame in zstd_frames(chunk):
-                        # Bit 2 of the Frame_Header_Descriptor is the Content_Checksum_flag.
-                        assert (frame[4] >> 2) & 1 == checksum
-                        frames += 1
-    assert frames > 0
+                    assert ref.parse_header(chunk).checksum == checksum
+                    status, decoded = c_decode(context, chunk)
+                    assert status == 0 and np.array_equal(decoded, array)
 
 
 def axes_choices(ndim):
@@ -439,6 +464,287 @@ def test_reference_chunks_decode(context):
         assert status == 0 and np.array_equal(decoded, array)
 
 
+def slot_noise(rng, rows, columns, period, first):
+    """Noise as on a probe: every column converted at one time shares a value that drifts between times, and has its own noise."""
+    slots = period // 2
+    drift = np.empty(rows * slots)
+    level = 0.0
+    for i, step in enumerate(rng.normal(0, 6, size=rows * slots)):
+        level = 0.9 * level + step
+        drift[i] = level
+    shared = drift.reshape(rows, slots)
+    return shared[:, (np.arange(columns) + first) % period // 2] + rng.normal(0, 3, size=(rows, columns))
+
+
+def predictor_of(chunk):
+    header = ref.parse_header(chunk)
+    section = ref.section_ranges(chunk, header)[1]
+    return ref.Predictor.from_content(ref.decode_zstd_frame(chunk[slice(*section)], None, 11), header.columns)
+
+
+@pytest.mark.parametrize("transposed", [False, True])
+@pytest.mark.parametrize("kind", ["none", "ranks", "step"])
+def test_sections_round_trip(context, kind, transposed):
+    """
+    The encoder finds the value map of int16 data with gaps and with a step, and fits a predictor to noise that columns share.
+    The reference decoder decodes the chunk to the values, among them three exceptions of the step map (halves rounded the other way), a column of one
+    value, and one with a value that occurs once, far from the others.
+    """
+    rng = np.random.default_rng(21)
+    codes = np.round(slot_noise(rng, 1200, 48, 24, 0)).astype(np.int64)
+    codes[:, 5] = 3
+    codes[7, 9] = 900
+    codes[[0, 700, 1199], [0, 20, 47]] = 101
+    codes[600] = 201
+    if kind == "ranks":
+        array = codes * 3 + (codes % 5 == 2)
+    elif kind == "step":
+        array = np.floor(codes * 12.5 + 0.5).astype(np.int64)
+        array[[0, 700, 1199], [0, 20, 47]] -= 1
+    else:
+        array = codes
+    array = array.astype(np.int16)
+    array, delta_axis = (array.T, 1) if transposed else (array, 0)
+    checksum = int(transposed)
+    chunk = c_encode(context, array, checksum=checksum, delta_axis=delta_axis, value_map=-1, predictor=1)
+    header = ref.parse_header(chunk)
+    assert header.value_map == {"none": 0, "ranks": 1, "step": 2}[kind]
+    assert {entry.mode for entry in ref.parse_directory(chunk, header)} == {2}
+    assert np.array_equal(ref.decode(chunk), array)
+    status, decoded = c_decode(context, chunk)
+    assert status == 0 and np.array_equal(decoded, array)
+    if kind == "step":
+        content = ref.decode_zstd_frame(zstd_frames(chunk)[0], None, 11)
+        assert len(content) == 12 * 48 + 8 + 9 * 3
+    assert header.checksum == checksum
+    # uint16 values of the same grid around 32,768 have the same codes and predictor. Checksums differ, because they are of the values.
+    shifted = (array.astype(np.int64) + 32_768).astype(np.uint16)
+    other = c_encode(context, shifted, checksum=checksum, delta_axis=delta_axis, value_map=-1, predictor=1)
+    assert np.array_equal(ref.decode(other), shifted)
+    status, decoded = c_decode(context, other)
+    assert status == 0 and np.array_equal(decoded, shifted)
+    if not checksum:
+        assert other[:6] + chunk[6:7] + other[7:] == chunk
+
+
+def test_uint16_without_a_predictor_is_encoded_as_it_is(context):
+    """
+    The trial compares mode 2 of the signed values with modes 0 and 1 of the values themselves, and does not keep the
+    first in a chunk of random steps. The chunk is then the one that is encoded without a trial.
+    """
+    steps = np.random.default_rng(23).integers(-40, 41, size=(3000, 100))
+    array = (30_000 + np.cumsum(steps, axis=0)).astype(np.uint16)
+    chunk = c_encode(context, array, predictor=-1)
+    assert ref.parse_header(chunk).predictor == 0
+    assert np.array_equal(ref.decode(chunk), array)
+    assert chunk == c_encode(context, array)
+
+
+@pytest.mark.parametrize("period, first", [(24, 0), (24, 16), (32, 0), (32, 8)])
+def test_encoder_finds_the_slot_order(context, period, first):
+    """Noise that depends on the slot is predicted best with the period and the first column of the slots that made it."""
+    array = np.round(slot_noise(np.random.default_rng(period + first), 2000, 200, period, first)).astype(np.int16)
+    predictor = predictor_of(c_encode(context, array, predictor=-1))
+    assert (predictor.period, predictor.first) == (period, first)
+
+
+@pytest.mark.parametrize("columns", [1, 3, 7, 8])
+def test_encoder_slot_period_is_at_most_the_columns(context, columns):
+    """The period of 8 for chunks of few columns is above the limit of section 5.4 in a chunk of fewer than 8."""
+    array = generate_conformance.recording(np.random.default_rng(columns), (300, columns), "int16")
+    chunk = c_encode(context, array, predictor=1)
+    header = ref.parse_header(chunk)
+    assert {entry.mode for entry in ref.parse_directory(chunk, header)} == {2}
+    assert ref.parse_sections(chunk, header)[1].period == columns
+    assert np.array_equal(ref.decode(chunk), array)
+
+
+@pytest.mark.parametrize("rows, columns, most_bits", [(3000, 200, 4.4), (3000, 700, 4.15), (1200, 384, 4.4)])
+def test_encoder_finds_the_shared_signal(context, rows, columns, most_bits):
+    """
+    Noise that all columns of a slot share is predicted by a shared signal in fewer bits than by taps alone, which average it over 8 columns.
+    The reference decoder decodes the chunk to the values, for rows of one vector and more, and for a chunk with few rows to fit.
+    """
+    array = np.round(slot_noise(np.random.default_rng(columns), rows, columns, 24, 0)).astype(np.int16)
+    chunk = c_encode(context, array, predictor=-1)
+    assert predictor_of(chunk).signals > 0
+    assert len(chunk) * 8 / array.size < most_bits
+    assert np.array_equal(ref.decode(chunk), array)
+    status, decoded = c_decode(context, chunk)
+    assert status == 0 and np.array_equal(decoded, array)
+
+
+def smooth_image(seed, rows, columns, height):
+    """A surface whose slope and curvature vary slowly, with noise of 3 units, so that a value is close to a fixed combination of its neighbors."""
+    noise = np.random.default_rng(seed).normal(0, 3, size=(rows, columns))
+    r, c = np.mgrid[:rows, :columns]
+    return height * np.sin(r / 40 + 0.3 * np.sin(c / 90)) * np.cos(c / 55) + noise
+
+
+def weight_sets(chunk):
+    """The number of different sets of weights of a chunk's columns."""
+    return np.unique(predictor_of(chunk).weights, axis=1).shape[1]
+
+
+@pytest.mark.parametrize("rows", [100, 700])
+def test_encoder_shares_weights_in_an_image(context, rows):
+    """
+    In an image, all columns but those at the edges have the weights of one of 4 slots, and the chunk is shorter than without a predictor.
+    The columns at the edges have weights of their own, for the sources that exist.
+    """
+    array = np.round(smooth_image(rows, rows, 400, 3000)).astype(np.int16)
+    chunk = c_encode(context, array, predictor=-1)
+    assert weight_sets(chunk) <= 4 + 6
+    assert len(chunk) < 0.95 * len(c_encode(context, array))
+    assert np.array_equal(ref.decode(chunk), array)
+    status, decoded = c_decode(context, chunk)
+    assert status == 0 and np.array_equal(decoded, array)
+
+
+def test_encoder_keeps_weights_for_each_column(context):
+    """Columns that take different shares of the noise of their slot need weights of their own, also in a chunk short enough for shared weights to be tried."""
+    rng = np.random.default_rng(31)
+    array = slot_noise(rng, 2000, 200, 24, 0) * rng.uniform(0.3, 3, size=200)
+    chunk = c_encode(context, np.round(array).astype(np.int16), predictor=-1)
+    assert weight_sets(chunk) > 100
+
+
+@pytest.mark.parametrize("fill", [-999, -9999])
+def test_shared_weights_leave_out_missing_values(context, fill):
+    """
+    Blocks of an image that hold a mark of missing values change the weights only as much as another choice of samples does.
+    """
+    image = np.round(smooth_image(5, 300, 400, 3000) + 5000).astype(np.int16)
+    marked = image.copy()
+    for r in range(10, 300, 60):
+        for c in range(20, 400, 100):
+            marked[r : r + 25, c : c + 30] = fill
+    whole = predictor_of(c_encode(context, image, predictor=1))
+    left = predictor_of(c_encode(context, marked, predictor=1))
+    assert whole.taps[8] == left.taps[8]
+    assert np.abs(whole.weights[:, 200].astype(int) - left.weights[:, 200]).max() < 100
+
+
+def test_shared_weights_add_up_to_1(context):
+    """
+    Rounded one by one, the weights of a surface that spans the range of int16 can add up to slightly more or less than 1, so that the
+    predictions miss by a part of the height. The first slots have fewer sources and may leave less with another sum.
+    """
+    array = np.round(smooth_image(6, 400, 640, 30_000)).astype(np.int16)
+    sums = predictor_of(c_encode(context, array, predictor=1)).weights.sum(axis=0)
+    assert (sums.reshape(40, 16)[1:-1, 3:] == 1024).all()
+
+
+def test_predictor_is_left_out_if_it_does_not_help(context):
+    """Without noise that columns or rows share, the trial keeps modes 0 and 1, and the chunk is the one without a predictor."""
+    steps = np.random.default_rng(22).integers(-40, 41, size=(3000, 16))
+    array = np.cumsum(steps, axis=0).astype(np.int16)
+    assert c_encode(context, array, predictor=-1) == c_encode(context, array)
+
+
+def test_ranks_are_judged_on_rows_from_the_whole_chunk(context):
+    """Only the middle 2048 of 60,000 rows skip values, so ranks would shorten the chunk by 1.3%, less than the 1.5% they need where the predictor is turned on."""
+    rng = np.random.default_rng(32)
+    array = rng.normal(0, 30, size=(60_000, 4)).round().astype(np.int64).clip(-120, 120)
+    values_with_gaps = 1000 + np.cumsum(rng.integers(1, 6, size=241))
+    middle = slice(28_976, 31_024)
+    array[middle] = values_with_gaps[array[middle] + 120]
+    chunk = c_encode(context, array.astype(np.int16), value_map=-1, predictor=-1)
+    assert ref.parse_header(chunk).value_map == 0
+
+
+def every_fourth_value_skipped(codes):
+    return codes + codes // 3
+
+
+@pytest.mark.parametrize("gaps, value_map", [(every_fourth_value_skipped, 1), (lambda codes: 4 * codes, 2)])
+def test_value_maps_need_a_large_gain_without_a_predictor(context, gaps, value_map):
+    """
+    Each map, ranks and the step map, makes the chunk of noise less than 10% shorter, or longer. It is left out of a chunk
+    without a predictor, whose decoding it would make slower, and used where the predictor is turned on.
+    """
+    codes = np.random.default_rng(34).normal(0, 40, size=(3000, 20)).round().astype(np.int16)
+    array = gaps(codes)
+    chunk = c_encode(context, array, value_map=-1)
+    assert ref.parse_header(chunk).value_map == 0
+    assert chunk == c_encode(context, array)
+    assert ref.parse_header(c_encode(context, array, value_map=-1, predictor=-1)).value_map == value_map
+
+
+def test_sections_keep_the_size_bound(context):
+    """Uniform noise in a short chunk, for which the sections would exceed dz_encoded_size_bound, is encoded without them."""
+    array = np.random.default_rng(23).integers(-(2**15), 2**15, size=(64, 100), dtype=np.int16)
+    chunk = c_encode(context, array, value_map=-1, predictor=1)
+    assert ref.parse_header(chunk).predictor == 0
+    assert np.array_equal(ref.decode(chunk), array)
+
+
+@pytest.mark.parametrize("value_map, predictor, slots", [(1, 0, (0, 0, 0)), (0, 2, (0, 0, 0)), (0, 1, (24, 0, 0)), (0, 1, (24, 5, 0)), (0, 1, (24, 2, 24)), (0, 1, (257, 1, 0)), (0, 1, (50, 1, 0))])
+def test_encode_rejects_section_options(context, value_map, predictor, slots):
+    """A slot order that condition 11 rejects is not written, and other values of the options are not read as a choice."""
+    array = np.zeros((100, 48), dtype="<i2")
+    shape = (ctypes.c_uint64 * 2)(*array.shape)
+    out = ctypes.create_string_buffer(20_000)
+    size = ctypes.c_size_t()
+    options = EncodeOptions(0, 0, 1, 0, 0, 0, 0, value_map, predictor, *slots)
+    assert LIBRARY.dz_encode(context, array.ctypes.data, 0x11, 2, shape, ctypes.byref(options), out, len(out), ctypes.byref(size)) == -102
+
+
+def test_predictor_is_left_out_unless_it_is_asked_for(context):
+    """
+    dz_encode without options looks for a value map and leaves out the predictor, in a chunk of values with gaps that
+    the trial encodes in mode 2.
+    """
+    array = (12 * np.round(slot_noise(np.random.default_rng(33), 3000, 200, 24, 0))).astype("<i2")
+    shape = (ctypes.c_uint64 * 2)(*array.shape)
+    out = ctypes.create_string_buffer(array.nbytes + 1000)
+    size = ctypes.c_size_t()
+    assert LIBRARY.dz_encode(context, array.ctypes.data, 0x11, 2, shape, None, out, len(out), ctypes.byref(size)) == 0
+    header = ref.parse_header(out.raw[: size.value])
+    assert header.value_map != 0 and header.predictor == 0
+    assert ref.parse_header(c_encode(context, array, value_map=-1, predictor=-1)).predictor == 1
+
+
+def test_value_map_is_found_in_periodic_data(context):
+    """
+    One row in 16 is constant. A sample of rows with the same period, which the encoder takes before it scans the chunk,
+    would hold only these rows, and would not show the gaps between the values of the others.
+    """
+    for phase in range(16):
+        array = 12 * np.random.default_rng(35).normal(0, 10, size=(10_000, 8)).round().astype(np.int16)
+        array[phase::16] = 0
+        assert ref.parse_header(c_encode(context, array, value_map=-1)).value_map == 2
+
+
+def test_shared_weights_need_a_larger_gain(context):
+    """Shared weights make this chunk between 2% and 3% shorter than modes 0 and 1 do, which is too little for the time that they take to decode."""
+    rng = np.random.default_rng(32)
+    walk = np.cumsum(rng.normal(0, 20, size=(400, 300)), axis=0)
+    array = np.round(walk + rng.normal(0, 34, size=(400, 300))).astype(np.int16)
+    sizes = [len(c_encode(context, array, predictor=p, mode=-1, split=-1)) for p in (0, 1)]
+    assert 0.97 < sizes[1] / sizes[0] < 0.98
+    chunk = c_encode(context, array, predictor=-1, mode=-1, split=-1)
+    assert ref.parse_header(chunk).predictor == 0
+
+
+@pytest.mark.parametrize(
+    "columns, scale, modes",
+    [(40, 1, {0, 1}), (72, 1, {0, 1}), (72, 4, {2}), (95, 1, {0, 1}), (96, 1, {2}), (192, 1, {2})],
+)
+def test_default_choices_for_few_columns(context, columns, scale, modes):
+    """
+    Mode 2, which decodes slowly in chunks of few columns, is left out below 64 columns, and below 96 columns unless the noise
+    is wide, as with a scale of 4. Its slot period is 8 up to 192 columns.
+    """
+    array = np.round(scale * slot_noise(np.random.default_rng(columns), 12000, columns, 24, 0)).astype(np.int16)
+    chunk = c_encode(context, array, mode=-1, split=-1, value_map=-1, predictor=-1)
+    assert {entry.mode for entry in ref.parse_directory(chunk, ref.parse_header(chunk))} <= modes
+    if modes == {2}:
+        predictor = predictor_of(chunk)
+        assert (predictor.period, predictor.width) == (8, 1)
+    assert np.array_equal(ref.decode(chunk), array)
+
+
 def mutations(rng, chunk, count):
     for _ in range(count):
         mutated = bytearray(chunk)
@@ -458,9 +764,9 @@ def mutations(rng, chunk, count):
 
 
 def zstd_frames(chunk):
-    """The zstd frames of a chunk that the reference accepts, in the order of the directory."""
+    """The zstd frames of a chunk whose header and directory the reference accepts, in the order in which they are stored."""
     header = ref.parse_header(chunk)
-    frames = []
+    frames = [chunk[slice(*section)] for section in ref.section_ranges(chunk, header)[:2] if section]
     for entry in ref.parse_directory(chunk, header):
         offset = entry.offset + entry.low_length
         for coding, length in zip(entry.codings, entry.lengths):
@@ -473,8 +779,8 @@ def zstd_frames(chunk):
 def test_differential_with_reference(context):
     """
     On corrupted chunks, the C library and the reference agree on conditions 1 to 10. Where
-    the zstd frames are those of the original chunk, they also agree on condition 11 and on
-    the decoded values. Where a frame was corrupted, the outcome depends on libzstd, which
+    the zstd frames are those of the original chunk, they also agree on conditions 11 to 13
+    and on the decoded values. Where a frame was corrupted, the outcome depends on libzstd, which
     the C library and the zstandard package may take from different versions: libzstd 1.5.5
     and 1.6.0 each accept some corrupted frames that the other rejects, and decode some to
     different bytes without reporting an error.
@@ -494,8 +800,8 @@ def test_differential_with_reference(context):
             except ref.DecodeError as error:
                 expected, expected_status = None, -error.condition
             status, decoded = c_decode(context, mutated)
-            if expected_status in (0, -11) and zstd_frames(mutated) != frames:
-                assert status in (0, -11), (entry["name"], mutated.hex())
+            if expected_status in (0, -11, -12, -13) and zstd_frames(mutated) != frames:
+                assert status in (0, -11, -12, -13), (entry["name"], mutated.hex())
                 frames_corrupted += 1
             else:
                 assert status == expected_status, (entry["name"], mutated.hex())

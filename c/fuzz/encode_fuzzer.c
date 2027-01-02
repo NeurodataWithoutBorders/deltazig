@@ -6,10 +6,13 @@
  *              section 3. Bit 3: if set, each column is a running sum of
  *              small steps, so that its differences are small. Bits 4 to 6:
  *              the left shift of each step, so that the differences span
- *              the splits of section 5.
+ *              the splits of section 5. Bit 7 is ignored.
  *     byte 1   the mode (byte 1 mod 3, minus 1) and the split (byte 1 / 3
  *              mod 3, minus 1), each a trial, 0 or 1, and the checksum of
- *              each zstd frame (byte 1 / 9 mod 2).
+ *              each tile (byte 1 / 9 mod 2). For int16 and uint16, also the
+ *              value map, automatic if byte 1 / 18 mod 2 is 1, the predictor
+ *              (byte 1 / 36 mod 3), off, on or a trial, and the
+ *              slot order, S = 8, W = 1 and F = 3 if byte 1 / 108 is 1.
  *     byte 2   the number of columns of the values, minus 1.
  *     byte 3   B, or 0 for the value of section 8.
  *     byte 4   the axes. The shape is (rows, p, q), where p is bits 5 to 7
@@ -75,7 +78,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     dz_encode_options options = dz_default_options();
     options.mode = data[1] % 3 - 1;
     options.split = data[1] / 3 % 3 - 1;
-    options.zstd_checksum = data[1] / 9 % 2;
+    options.checksum = data[1] / 9 % 2;
+    options.value_map = data[1] / 18 % 2 == 1 ? DZ_VALUE_MAP_AUTO : DZ_VALUE_MAP_NONE;
+    const int predictors[3] = {DZ_PREDICTOR_OFF, DZ_PREDICTOR_ON, DZ_PREDICTOR_TRIAL};
+    options.predictor = predictors[data[1] / 36 % 3];
+    if (data[1] / 108 == 1 && data[2] >= 7) { /* at least 8 columns */
+        options.slot_period = 8;
+        options.slot_width = 1;
+        options.slot_first = 3;
+    }
     uint64_t p = (uint64_t)(data[4] >> 5) + 1;
     uint64_t q = ((uint64_t)data[2] + p) / p;
     uint64_t columns = p * q;

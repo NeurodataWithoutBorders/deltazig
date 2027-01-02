@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libzstd-dev pkg-config
-          python -m pip install numpy==2.5.5 zstandard==0.26.0 pytest
+          python -m pip install numpy==2.5.5 zstandard==0.26.0 xxhash==4.1.0 pytest
       - name: Reference decoder
         run: python -m pytest -q reference
       - name: Test files are those that generate_conformance.py writes
@@ -30,6 +30,10 @@ jobs:
           test -z "$(git status --porcelain conformance)"
       - name: C library
         run: make -C c test PYTHON=python
+      - name: C library with the SSE2 code, and in plain C
+        run: |
+          make -C c test PYTHON=python BUILD=build-sse2 CFLAGS="-O3 -DDZ_NO_AVX2"
+          make -C c test PYTHON=python BUILD=build-plain CFLAGS="-O3 -DDZ_NO_SIMD"
       - name: C library with AddressSanitizer and UndefinedBehaviorSanitizer
         run: |
           make -C c asan
@@ -40,7 +44,26 @@ jobs:
         run: |
           make -C c fuzz
           c/build-asan/mutate 200000 1 conformance/valid/*.dzig conformance/invalid/*.dzig
-          c/build-asan/mutate_encode 20000 1 c/fuzz/encode_seeds/*.bin
+          # Seeds 24 to 29 have a value map and a predictor, whose fit is slow under the sanitizers.
+          c/build-asan/mutate_encode 20000 1 c/fuzz/encode_seeds/seed_[01]?.bin c/fuzz/encode_seeds/seed_2[0-3].bin
+          c/build-asan/mutate_encode 100 1 c/fuzz/encode_seeds/seed_2[4-9].bin
+          c/build-asan/mutate_encode 5000 1 c/fuzz/encode_seeds/seed_3[01].bin
+
+  linux-arm64:
+    # The NEON code.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libzstd-dev pkg-config
+          python -m pip install numpy==2.5.5 zstandard==0.26.0 xxhash==4.1.0 pytest
+      - name: C library
+        run: make -C c test conformance PYTHON=python
 
   linux-zstd-1-6:
     # libzstd 1.6.0, the version in zstandard 0.26.0, which the reference decoder uses.
@@ -60,7 +83,7 @@ jobs:
           make -C zstd/lib -j"$(nproc)" lib-release
           sudo make -C zstd/lib install PREFIX=/usr/local
           sudo ldconfig
-          python -m pip install numpy==2.5.5 zstandard==0.26.0 pytest
+          python -m pip install numpy==2.5.5 zstandard==0.26.0 xxhash==4.1.0 pytest
       - name: C library
         run: |
           make -C c
@@ -84,10 +107,12 @@ jobs:
         # Docker 29.4.2 of the ubuntu-26.04 runner image blocks socketcall(2), through which 32-bit glibc makes every
         # network call, so the container runs without seccomp (actions/runner-images#14790).
         # TODO: remove --security-opt once the runner image has Docker 29.4.3 or later.
+        # NumPy 1.24.2 of Debian bookworm on i386 divides int32 arrays by a small integer wrongly with its AVX-512 code
+        # (np.arange(48, dtype=np.int32) // 2), so the tests would fail on the runners whose processor has AVX-512.
         run: |
           make -C c clean
-          docker run --rm --platform linux/386 --security-opt seccomp=unconfined -v "$PWD:/src" -w /src debian:bookworm bash -c '
+          docker run --rm --platform linux/386 --security-opt seccomp=unconfined -e NPY_DISABLE_CPU_FEATURES="AVX512F AVX512_SKX" -v "$PWD:/src" -w /src debian:bookworm bash -c '
             apt-get update -qq &&
-            apt-get install -y -qq gcc make pkg-config libzstd-dev python3-numpy python3-zstandard python3-pytest >/dev/null &&
+            apt-get install -y -qq gcc make pkg-config libzstd-dev python3-numpy python3-zstandard python3-xxhash python3-pytest >/dev/null &&
             make -C c test PYTHON=python3 &&
             cd reference && python3 -m pytest -q -p no:cacheprovider'
