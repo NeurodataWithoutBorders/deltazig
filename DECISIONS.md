@@ -184,9 +184,9 @@ In a chunk of 12,000 rows or more, the encoder judges ranks on 4096 rows, which 
 | Value maps, ranks from 1.5% | 92.8% | 99.0% | 1958 | 862 |
 | Value maps and prediction | 88.0% | 92.3% | 1251 | 238 |
 
-**Reason.** In the median, prediction halves the decoding speed of AP-band recordings and encoding takes nearly 7 times as long, for chunks that are 8% shorter. Whether that is worth it depends on how the data are used, which the encoder cannot know. An archive, whose files are written once and often read over a network, gains from it. A program that reads raw data many times from a fast local disk, for example to train a model, or that reads many small parts at random, loses. Value maps alone give most of the gain on the recordings that gain the most, those that were rescaled before they were stored. When the writer decides, the chunks of one dataset also decode at similar speeds.
+**Reason.** In the median, prediction halves the decoding speed of AP-band recordings and encoding takes nearly 7 times as long, for chunks that are 8% shorter. Whether that is worth it depends on how the data are used, which the encoder cannot know. An archive, whose files are written once and often read over a network, gains from it. A program that reads raw data many times from a fast local disk, for example to train a model, or that reads many small parts at random, loses. Value maps alone give most of the gain on the recordings that gain the most, those in which a rescaling before storage left most integers unused. When the writer decides, the chunks of one dataset also decode at similar speeds.
 
-**What the value maps cost.** They are used on 36 of the 94 recordings. On 19 of these, which were rescaled before they were stored, they make the chunks 18% to 43% shorter. On 16 others they save 0.2% to 6.4%, and on buzsaki-yutamouse33-96 they cost 0.7%. None of the 29 recordings timed on the M1 Pro was rescaled. The 11 of them that have value maps are 0.3% to 6.4% shorter, and decode at 0.60 to 0.85 times the speed without them. The other 18 decode as fast as without them. The next entry therefore raises the threshold.
+**What the value maps cost.** They are used on 36 of the 94 recordings. On 19 of these, in which a rescaling before storage left most integers unused, they make the chunks 18% to 43% shorter. On 16 others they save 0.2% to 6.4%, and on buzsaki-yutamouse33-96 they cost 0.7%. None of the 29 recordings timed on the M1 Pro was rescaled. The 11 of them that have value maps are 0.3% to 6.4% shorter, and decode at 0.60 to 0.85 times the speed without them. The other 18 decode as fast as without them. The next entry therefore raises the threshold.
 
 **Cost.** With the value maps of the table and no prediction, 40 of the 94 recordings have a lower ratio than with pcodec 12, by 10% on zenodo-14449576-np2, 5.8% on jazayeri-perle-lf and at most 4.1% on the others. With prediction, nine do. On the 19 excerpts of images and maps, the harmonic mean ratio is 2.144 without prediction and 2.265 with it.
 
@@ -205,7 +205,7 @@ In a chunk of 12,000 rows or more, the encoder judges ranks on 4096 rows, which 
 | Neuropixels 2.0 AP band, 14-bit, rescaled when saved (8) | 1.891 | 2.387 | 2.387 | 2.505 | 2.139 |
 | All (94) | 2.805 | 3.024 | 3.012 | 3.188 | 2.870 |
 
-With the new threshold, the 19 recordings that were rescaled before they were stored have a value map in every chunk, and no other recording has one. No segment is longer than without value maps.
+With the new threshold, 19 of the 25 recordings that were rescaled before they were stored have a value map in every chunk, and no other recording has one. In these 19, the rescaling left most integers unused. The other six are from the open data of AIND (682745, 741753, 790025, 796263, 836656 and 890751). Their values were divided by slightly less than the step between the codes, so at most 6% of the integers in the range of a channel never occur, and a map has little to save. No segment is longer than without value maps.
 
 The 18 chunks of "Value maps and prediction" were timed again on the same Xeon ([`results/chunk_timing_default.csv`](https://github.com/rly/ephys-lossless-compression/blob/6ba1b78/results/chunk_timing_default.csv)). Two of them, from rescaled recordings, have a value map, and decode at 1.26 and 2.09 times the speed without it. The other 16 are as long as without value maps.
 
@@ -229,7 +229,7 @@ On all 94 recordings, with the harness of the shared benchmark and libzstd 1.6.0
 
 In the median, a recording was encoded at 0.65 times the speed without value maps.
 
-**Reason.** On the recordings that were not rescaled, ranks saved at most 6.4% and lowered the decoding speed by up to 40%, which is the trade that made prediction opt-in. On the two rescaled chunks that were timed, the step map raised the decoding speed, because zstd has less to decode. No recording saves between 6.4% and 17%, so any threshold in that range makes the same choice for each of them.
+**Reason.** On the recordings other than these 19, ranks saved at most 6.4% and lowered the decoding speed by up to 40%, which is the trade that made prediction opt-in. On the two rescaled chunks that were timed, the step map raised the decoding speed, because zstd has less to decode. No recording saves between 6.4% and 17%, so any threshold in that range makes the same choice for each of them. The threshold was chosen on these recordings, so this does not show that it suits other data.
 
 **Cost.** The harmonic mean ratio of the 94 recordings is 0.4% lower than with ranks from 1.5%. 47 of them have a lower ratio than with pcodec 12, in place of 40, by 10% on zenodo-14449576-np2 and jazayeri-perle-lf and at most 4.1% on the others.
 
@@ -248,9 +248,9 @@ In the median, a recording was encoded at 0.65 times the speed without value map
 | With prediction | 3.169 | 1064 | 168 |
 | pcodec, level 12 | 2.834 | 626 | 68 |
 
-In the median, encoding takes 1.06 times as long as without value maps, against 1.8 times before this change. Three chunks take longer, because their estimate is above 8%: the two from rescaled recordings, at 1.7 and 4.0 times, and the one of allen-vc-715093703-ap, which was re-referenced before it was stored, at 2.0 times.
+In the median, encoding takes 1.06 times as long as without value maps, against 1.8 times before this change. Three chunks take longer, because their estimate is above 8%: the two that get a value map, at 1.7 and 4.0 times, and the one of allen-vc-715093703-ap, which was re-referenced before it was stored, at 2.0 times.
 
-On all 94 recordings of the shared benchmark, every segment has the size that it had before this change, and every chunk was decoded and compared with its values. From all the rows of a chunk, the estimate is at least 24% on each of the 19 rescaled recordings, which is three times the cutoff.
+On all 94 recordings of the shared benchmark, every segment has the size that it had before this change, and every chunk was decoded and compared with its values. From all the rows of a chunk, the estimate is at least 24% on each of the 19 recordings that get a value map, which is three times the cutoff.
 
 With the harness of the shared benchmark and libzstd 1.6.0 on an Apple M1 Pro, the medians over the 94 recordings were as follows ([`results/raw`](https://github.com/rly/ephys-lossless-compression/tree/0004f9c/results/raw)). The first row is commit 5e2a820, from before the choice of axes, and the next two are 6cd01a3, which scanned only chunks of fewer than 1024 rows in full.
 
