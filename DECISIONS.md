@@ -205,7 +205,7 @@ In a chunk of 12,000 rows or more, the encoder judges ranks on 4096 rows, which 
 | Neuropixels 2.0 AP band, 14-bit, rescaled when saved (8) | 1.891 | 2.387 | 2.387 | 2.505 | 2.139 |
 | All (94) | 2.805 | 3.024 | 3.012 | 3.188 | 2.870 |
 
-With the new threshold, 19 of the 25 recordings that were rescaled before they were stored have a value map in every chunk, and no other recording has one. In these 19, the rescaling left most integers unused. The other six are from the open data of AIND (682745, 741753, 790025, 796263, 836656 and 890751). Their values were divided by slightly less than the step between the codes, so at most 6% of the integers in the range of a channel never occur, and a map has little to save. No segment is longer than without value maps.
+With the new threshold, 19 of the 25 recordings that were rescaled before they were stored have a value map in every chunk, and no other recording has one. In these 19, the rescaling left most integers unused. The other six are from the open data of AIND (682745, 741753, 790025, 796263, 836656 and 890751). Before they were stored, their values were divided by 12 or 15, which nearly undid the earlier scaling. At most 6% of the integers in the range of a channel never occur, and a map has little to save. No segment is longer than without value maps.
 
 The 18 chunks of "Value maps and prediction" were timed again on the same Xeon ([`results/chunk_timing_default.csv`](https://github.com/rly/ephys-lossless-compression/blob/6ba1b78/results/chunk_timing_default.csv)). Two of them, from rescaled recordings, have a value map, and decode at 1.26 and 2.09 times the speed without it. The other 16 are as long as without value maps.
 
